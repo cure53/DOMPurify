@@ -65,23 +65,26 @@ export interface DOMPurify {
    *
    * @param dirty string or DOM node
    * @param cfg object
-   * @returns Sanitized body or root element. Can be null at runtime if
-   * the input cannot be parsed, e.g. malformed XHTML.
+   * @returns Sanitized document fragment, or null if the input cannot be
+   * parsed, e.g. malformed XHTML.
    */
-  sanitize(dirty: string | Node, cfg: Config & { RETURN_DOM: true }): Element;
+  sanitize(
+    dirty: string | Node,
+    cfg: Config & { RETURN_DOM_FRAGMENT: true }
+  ): DocumentFragment | null;
 
   /**
    * Provides core sanitation functionality.
    *
    * @param dirty string or DOM node
    * @param cfg object
-   * @returns Sanitized document fragment. Can be null at runtime if
-   * the input cannot be parsed, e.g. malformed XHTML.
+   * @returns Sanitized body or root element, or null if the input cannot be
+   * parsed, e.g. malformed XHTML.
    */
   sanitize(
     dirty: string | Node,
-    cfg: Config & { RETURN_DOM_FRAGMENT: true }
-  ): DocumentFragment;
+    cfg: Config & { RETURN_DOM: true }
+  ): Element | null;
 
   /**
    * Provides core sanitation functionality.
