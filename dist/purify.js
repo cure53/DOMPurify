@@ -2096,6 +2096,19 @@
 			return literal && typeof currentNode.textContent === "string" && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent);
 		};
 		/**
+		* The body below an html walk root holds what the default mode returns as
+		* the walk root's innerHTML. The mXSS probe must not remove it whole: its
+		* children are sanitized one by one, as they are for a body walk root.
+		*
+		* @param currentNode the node to inspect
+		* @param tagName the node's transformCaseFunc'd tag name
+		* @param root the current walk root
+		* @return true if the node is the body below the walk root
+		*/
+		const _isBodyBelowRoot = function _isBodyBelowRoot(currentNode, tagName, root) {
+			return tagName === "body" && getParentNode(currentNode) === root;
+		};
+		/**
 		* Structural-threat checks that condemn a node regardless of the
 		* allowlists: mXSS via namespace confusion, risky CSS construction,
 		* processing instructions, markup-bearing comments. Pure predicate;
@@ -2104,10 +2117,11 @@
 		* @param currentNode the node to inspect
 		* @param tagName the node's transformCaseFunc'd tag name
 		* @param nodeType the node's type, read through the cached getter
+		* @param root the current walk root
 		* @return true if the node must be removed
 		*/
-		const _isUnsafeNode = function _isUnsafeNode(currentNode, tagName, nodeType) {
-			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
+		const _isUnsafeNode = function _isUnsafeNode(currentNode, tagName, nodeType, root) {
+			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !_isBodyBelowRoot(currentNode, tagName, root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
 			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && _isMalformedElement(currentNode, tagName)) return true;
 			if (nodeType === NODE_TYPE.processingInstruction) return true;
 			if (SAFE_FOR_XML && nodeType === NODE_TYPE.comment && regExpTest(COMMENT_UNSAFE, currentNode.data)) return true;
@@ -2214,7 +2228,7 @@
 				allowedTags: ALLOWED_TAGS
 			});
 			if (_handleHookDetachedNode(currentNode, root)) return true;
-			if (_isUnsafeNode(currentNode, tagName, nodeType)) {
+			if (_isUnsafeNode(currentNode, tagName, nodeType, root)) {
 				_forceRemove(currentNode);
 				return true;
 			}

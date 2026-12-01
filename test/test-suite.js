@@ -2206,6 +2206,74 @@
       }
     );
 
+    QUnit.test(
+      'body holding only escaped markup and a comment is kept',
+      (assert) => {
+        const dirty =
+          '<html><body><!-- x -->Reply to &lt;a@b.c&gt;</body></html>';
+        assert.equal(
+          DOMPurify.sanitize(dirty, { WHOLE_DOCUMENT: true }),
+          '<html><head></head><body>Reply to &lt;a@b.c&gt;</body></html>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(dirty, { WHOLE_DOCUMENT: true, RETURN_DOM: true })
+            .outerHTML,
+          '<html><head></head><body>Reply to &lt;a@b.c&gt;</body></html>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'body below the html node is kept without WHOLE_DOCUMENT',
+      (assert) => {
+        const documentElement = new window.DOMParser().parseFromString(
+          '<html><body><!-- x -->Reply to &lt;a@b.c&gt;</body></html>',
+          'text/html'
+        ).documentElement;
+        assert.equal(
+          DOMPurify.sanitize(documentElement),
+          '<head></head><body>Reply to &lt;a@b.c&gt;</body>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(documentElement, { WHOLE_DOCUMENT: true }),
+          '<html><head></head><body>Reply to &lt;a@b.c&gt;</body></html>'
+        );
+      }
+    );
+
+    QUnit.test('kept body has its attributes sanitized', (assert) => {
+      assert.equal(
+        DOMPurify.sanitize(
+          '<html><body onclick="alert(1)" id=x><!-- x -->Reply to &lt;a@b.c&gt;</body></html>',
+          { WHOLE_DOCUMENT: true }
+        ),
+        '<html><head></head><body id="x">Reply to &lt;a@b.c&gt;</body></html>'
+      );
+    });
+
+    QUnit.test(
+      'comment holding markup is removed from the kept body',
+      (assert) => {
+        assert.equal(
+          DOMPurify.sanitize(
+            '<html><body><!-- <img src=x onerror=alert(1)> -->a &lt;b</body></html>',
+            { WHOLE_DOCUMENT: true, ADD_TAGS: ['#comment'] }
+          ),
+          '<html><head></head><body>a &lt;b</body></html>'
+        );
+      }
+    );
+
+    QUnit.test('mXSS probe still removes elements below the body', (assert) => {
+      assert.equal(
+        DOMPurify.sanitize(
+          '<html><body><p><!-- x -->Reply to &lt;a@b.c&gt;</p></body></html>',
+          { WHOLE_DOCUMENT: true }
+        ),
+        '<html><head></head><body></body></html>'
+      );
+    });
+
     // =======================================================================
     // Config: RETURN_DOM / RETURN_DOM_FRAGMENT
     // =======================================================================

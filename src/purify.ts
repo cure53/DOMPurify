@@ -2100,6 +2100,24 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
+   * The body below an html walk root holds what the default mode returns as
+   * the walk root's innerHTML. The mXSS probe must not remove it whole: its
+   * children are sanitized one by one, as they are for a body walk root.
+   *
+   * @param currentNode the node to inspect
+   * @param tagName the node's transformCaseFunc'd tag name
+   * @param root the current walk root
+   * @return true if the node is the body below the walk root
+   */
+  const _isBodyBelowRoot = function (
+    currentNode: Node,
+    tagName: string,
+    root: Node
+  ): boolean {
+    return tagName === 'body' && getParentNode(currentNode) === root;
+  };
+
+  /**
    * Structural-threat checks that condemn a node regardless of the
    * allowlists: mXSS via namespace confusion, risky CSS construction,
    * processing instructions, markup-bearing comments. Pure predicate;
@@ -2108,17 +2126,20 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
    * @param currentNode the node to inspect
    * @param tagName the node's transformCaseFunc'd tag name
    * @param nodeType the node's type, read through the cached getter
+   * @param root the current walk root
    * @return true if the node must be removed
    */
   const _isUnsafeNode = function (
     currentNode: any,
     tagName: string,
-    nodeType: number
+    nodeType: number,
+    root: Node
   ): boolean {
     /* Detect mXSS attempts abusing namespace confusion */
     if (
       SAFE_FOR_XML &&
       nodeType === NODE_TYPE.element &&
+      !_isBodyBelowRoot(currentNode, tagName, root) &&
       currentNode.hasChildNodes() &&
       !_isNode(currentNode.firstElementChild) &&
       regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.textContent) &&
@@ -2341,7 +2362,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     }
 
     /* Remove mXSS vectors, processing instructions and risky comments */
-    if (_isUnsafeNode(currentNode, tagName, nodeType)) {
+    if (_isUnsafeNode(currentNode, tagName, nodeType, root)) {
       _forceRemove(currentNode);
       return true;
     }
