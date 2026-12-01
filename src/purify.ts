@@ -266,7 +266,6 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
   const ElementPrototype = Element.prototype;
 
-  const cloneNode = lookupGetter(ElementPrototype, 'cloneNode');
   const remove = lookupGetter(ElementPrototype, 'remove');
   const removeChild = lookupGetter(ElementPrototype, 'removeChild');
   // Cached, as a form child named "removeAttributeNode" shadows the method
@@ -2214,20 +2213,16 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       const parentNode = getParentNode(currentNode);
       const childNodes = getChildNodes(currentNode);
 
-      if (childNodes && parentNode) {
+      if (childNodes && parentNode && currentNode !== root) {
         const childCount = childNodes.length;
 
         /* Move the children up rather than cloning them: linear for nested
            disallowed elements, and a child with a queued event (a loading
-           image) gets sanitized instead of staying detached and armed. Only
-           the walk root's children are cloned, as the result is serialized
-           from inside the root. Tail to head, as childNodes is live. */
+           image) gets sanitized instead of staying detached and armed. The
+           walk root's children stay in it, as the result is serialized from
+           inside the root. Tail to head, as childNodes is live. */
         for (let i = childCount - 1; i >= 0; --i) {
-          const hoisted =
-            currentNode === root
-              ? cloneNode(childNodes[i], true)
-              : childNodes[i];
-          parentNode.insertBefore(hoisted, getNextSibling(currentNode));
+          parentNode.insertBefore(childNodes[i], getNextSibling(currentNode));
         }
       }
     }
@@ -3013,14 +3008,30 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       /* If dirty is a DOM element, append to an empty document to avoid
          elements being stripped by the parser */
       body = _initDocument('<!---->');
-      importedNode = body.ownerDocument.importNode(dirty, true);
-      if (
+      const scratchDocument = body.ownerDocument;
+      importedNode = scratchDocument.importNode(dirty, true);
+      /* An HTML body or html node takes the place of the scratch document's
+         own, so the walk root has a parent as on the string path, and
+         removing it does not throw. Any other root goes through the
+         namespace check below. */
+      const isHtmlElement =
         importedNode.nodeType === NODE_TYPE.element &&
+        _readNamespaceURI(importedNode) === HTML_NAMESPACE;
+      if (
+        isHtmlElement &&
+        scratchDocument.body &&
         importedNode.nodeName === 'BODY'
       ) {
-        /* Node is already a body, use as is */
+        scratchDocument.documentElement.replaceChild(
+          importedNode,
+          scratchDocument.body
+        );
         body = importedNode;
-      } else if (importedNode.nodeName === 'HTML') {
+      } else if (isHtmlElement && importedNode.nodeName === 'HTML') {
+        scratchDocument.replaceChild(
+          importedNode,
+          scratchDocument.documentElement
+        );
         body = importedNode;
       } else {
         // eslint-disable-next-line unicorn/prefer-dom-node-append
