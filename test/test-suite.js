@@ -5800,6 +5800,156 @@
       }
     );
 
+    QUnit.test(
+      'a body whose content the mXSS probe matches is sanitized like the string',
+      (assert) => {
+        const dirty =
+          '<html><body><!-- x -->Reply to &lt;a@b.c&gt;</body></html>';
+        const body = () =>
+          new window.DOMParser().parseFromString(dirty, 'text/html').body;
+        assert.equal(DOMPurify.sanitize(dirty), 'Reply to &lt;a@b.c&gt;');
+        assert.equal(DOMPurify.sanitize(body()), 'Reply to &lt;a@b.c&gt;');
+        assert.equal(
+          DOMPurify.sanitize(body(), { RETURN_DOM: true }).outerHTML,
+          '<body>Reply to &lt;a@b.c&gt;</body>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(body(), { WHOLE_DOCUMENT: true }),
+          '<body>Reply to &lt;a@b.c&gt;</body>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'an html element whose content the mXSS probe matches is sanitized',
+      (assert) => {
+        const dirty = document.createElement('html');
+        dirty.appendChild(document.createComment(' x '));
+        dirty.appendChild(document.createTextNode('Reply to <a@b.c>'));
+        assert.equal(DOMPurify.sanitize(dirty), 'Reply to &lt;a@b.c&gt;');
+      }
+    );
+
+    QUnit.test(
+      'a body is sanitized like the string when body is forbidden',
+      (assert) => {
+        const body = new window.DOMParser().parseFromString(
+          '<p>a</p>',
+          'text/html'
+        ).body;
+        assert.equal(
+          DOMPurify.sanitize('<p>a</p>', { FORBID_TAGS: ['body'] }),
+          '<p>a</p>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(body, { FORBID_TAGS: ['body'] }),
+          '<p>a</p>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'the mXSS probe still removes elements below a body node',
+      (assert) => {
+        const body = new window.DOMParser().parseFromString(
+          '<p><!-- x -->Reply to &lt;a@b.c&gt;</p>',
+          'text/html'
+        ).body;
+        assert.equal(DOMPurify.sanitize(body), '');
+        assert.ok(
+          DOMPurify.removed.some((entry) => entry.element.nodeName === 'P')
+        );
+      }
+    );
+
+    QUnit.test(
+      'a body is sanitized like the string when its tag list lacks body',
+      (assert) => {
+        const dirty = '<p>a</p><i>b</i>';
+        const body = new window.DOMParser().parseFromString(
+          dirty,
+          'text/html'
+        ).body;
+        assert.equal(
+          DOMPurify.sanitize(dirty, { ALLOWED_TAGS: ['p'] }),
+          '<p>a</p>b'
+        );
+        assert.equal(
+          DOMPurify.sanitize(body, { ALLOWED_TAGS: ['p'] }),
+          '<p>a</p>b'
+        );
+      }
+    );
+
+    QUnit.test(
+      'a removed body root still has its attributes sanitized',
+      (assert) => {
+        const dirty =
+          '<body onclick="alert(1)" id=x><!-- x -->Reply to &lt;a@b.c&gt;</body>';
+        const body = () =>
+          new window.DOMParser().parseFromString(dirty, 'text/html').body;
+        assert.equal(
+          DOMPurify.sanitize(body(), { RETURN_DOM: true }).outerHTML,
+          '<body id="x">Reply to &lt;a@b.c&gt;</body>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(body(), { WHOLE_DOCUMENT: true }),
+          '<body id="x">Reply to &lt;a@b.c&gt;</body>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'an html node is sanitized like the string when its tag list lacks html',
+      (assert) => {
+        const dirty = '<p>a</p><i>b</i>';
+        const documentElement = new window.DOMParser().parseFromString(
+          dirty,
+          'text/html'
+        ).documentElement;
+        assert.equal(
+          DOMPurify.sanitize(documentElement, { ALLOWED_TAGS: ['p'] }),
+          '<p>a</p>b'
+        );
+      }
+    );
+
+    QUnit.test(
+      'a forbidden html root does not throw for string input',
+      (assert) => {
+        assert.equal(
+          DOMPurify.sanitize('<html><body><p>a</p></body></html>', {
+            WHOLE_DOCUMENT: true,
+            FORBID_TAGS: ['html'],
+          }),
+          '<html><head></head><body><p>a</p></body></html>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'a root in a foreign namespace named BODY or HTML is removed',
+      (assert) => {
+        const svgNamespace = 'http://www.w3.org/2000/svg';
+        const mathNamespace = 'http://www.w3.org/1998/Math/MathML';
+        const svgBody = document.createElementNS(svgNamespace, 'BODY');
+        const style = document.createElementNS(svgNamespace, 'style');
+        const anchor = document.createElementNS(svgNamespace, 'a');
+        anchor.setAttribute('id', '</style><img src=x onerror=alert(1)>');
+        style.appendChild(anchor);
+        svgBody.appendChild(style);
+        assert.equal(DOMPurify.sanitize(svgBody, { SAFE_FOR_XML: false }), '');
+        assert.equal(
+          DOMPurify.sanitize(svgBody, { SAFE_FOR_XML: false, RETURN_DOM: true })
+            .innerHTML,
+          ''
+        );
+        const mathHtml = document.createElementNS(mathNamespace, 'HTML');
+        mathHtml.appendChild(document.createElementNS(mathNamespace, 'mi'));
+        assert.equal(DOMPurify.sanitize(mathHtml), '');
+      }
+    );
+
     // =======================================================================
     // Hooks
     // =======================================================================
