@@ -1,4 +1,4 @@
-/*! @license DOMPurify 3.5.0 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.0/LICENSE */
+/*! @license DOMPurify 3.5.1 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.1/LICENSE */
 import { TrustedHTML, TrustedTypePolicy, TrustedTypesWindow } from "trusted-types/lib/index.js";
 /**
  * Configuration to control DOMPurify behavior.
@@ -264,23 +264,23 @@ interface DOMPurify {
    *
    * @param dirty string or DOM node
    * @param cfg object
-   * @returns Sanitized body or root element. Can be null at runtime if
-   * the input cannot be parsed, e.g. malformed XHTML.
+   * @returns Sanitized document fragment, or null if the input cannot be
+   * parsed, e.g. malformed XHTML.
    */
   sanitize(dirty: string | Node, cfg: Config & {
-    RETURN_DOM: true;
-  }): Element;
+    RETURN_DOM_FRAGMENT: true;
+  }): DocumentFragment | null;
   /**
    * Provides core sanitation functionality.
    *
    * @param dirty string or DOM node
    * @param cfg object
-   * @returns Sanitized document fragment. Can be null at runtime if
-   * the input cannot be parsed, e.g. malformed XHTML.
+   * @returns Sanitized body or root element, or null if the input cannot be
+   * parsed, e.g. malformed XHTML.
    */
   sanitize(dirty: string | Node, cfg: Config & {
-    RETURN_DOM_FRAGMENT: true;
-  }): DocumentFragment;
+    RETURN_DOM: true;
+  }): Element | null;
   /**
    * Provides core sanitation functionality.
    *
@@ -439,6 +439,7 @@ interface UponSanitizeAttributeHookEvent {
  */
 type WindowLike = Pick<typeof globalThis, 'DocumentFragment' | 'HTMLTemplateElement' | 'Node' | 'Element' | 'NodeFilter' | 'NamedNodeMap' | 'HTMLFormElement' | 'DOMParser'> & {
   document?: Document;
+  MutationObserver?: typeof globalThis.MutationObserver;
   MozNamedAttrMap?: typeof window.NamedNodeMap;
 } & Pick<TrustedTypesWindow, 'trustedTypes'>;
 declare const _default: DOMPurify;

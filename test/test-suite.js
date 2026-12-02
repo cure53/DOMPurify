@@ -2206,6 +2206,74 @@
       }
     );
 
+    QUnit.test(
+      'body holding only escaped markup and a comment is kept',
+      (assert) => {
+        const dirty =
+          '<html><body><!-- x -->Reply to &lt;a@b.c&gt;</body></html>';
+        assert.equal(
+          DOMPurify.sanitize(dirty, { WHOLE_DOCUMENT: true }),
+          '<html><head></head><body>Reply to &lt;a@b.c&gt;</body></html>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(dirty, { WHOLE_DOCUMENT: true, RETURN_DOM: true })
+            .outerHTML,
+          '<html><head></head><body>Reply to &lt;a@b.c&gt;</body></html>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'body below the html node is kept without WHOLE_DOCUMENT',
+      (assert) => {
+        const documentElement = new window.DOMParser().parseFromString(
+          '<html><body><!-- x -->Reply to &lt;a@b.c&gt;</body></html>',
+          'text/html'
+        ).documentElement;
+        assert.equal(
+          DOMPurify.sanitize(documentElement),
+          '<head></head><body>Reply to &lt;a@b.c&gt;</body>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(documentElement, { WHOLE_DOCUMENT: true }),
+          '<html><head></head><body>Reply to &lt;a@b.c&gt;</body></html>'
+        );
+      }
+    );
+
+    QUnit.test('kept body has its attributes sanitized', (assert) => {
+      assert.equal(
+        DOMPurify.sanitize(
+          '<html><body onclick="alert(1)" id=x><!-- x -->Reply to &lt;a@b.c&gt;</body></html>',
+          { WHOLE_DOCUMENT: true }
+        ),
+        '<html><head></head><body id="x">Reply to &lt;a@b.c&gt;</body></html>'
+      );
+    });
+
+    QUnit.test(
+      'comment holding markup is removed from the kept body',
+      (assert) => {
+        assert.equal(
+          DOMPurify.sanitize(
+            '<html><body><!-- <img src=x onerror=alert(1)> -->a &lt;b</body></html>',
+            { WHOLE_DOCUMENT: true, ADD_TAGS: ['#comment'] }
+          ),
+          '<html><head></head><body>a &lt;b</body></html>'
+        );
+      }
+    );
+
+    QUnit.test('mXSS probe still removes elements below the body', (assert) => {
+      assert.equal(
+        DOMPurify.sanitize(
+          '<html><body><p><!-- x -->Reply to &lt;a@b.c&gt;</p></body></html>',
+          { WHOLE_DOCUMENT: true }
+        ),
+        '<html><head></head><body></body></html>'
+      );
+    });
+
     // =======================================================================
     // Config: RETURN_DOM / RETURN_DOM_FRAGMENT
     // =======================================================================
@@ -5800,6 +5868,156 @@
       }
     );
 
+    QUnit.test(
+      'a body whose content the mXSS probe matches is sanitized like the string',
+      (assert) => {
+        const dirty =
+          '<html><body><!-- x -->Reply to &lt;a@b.c&gt;</body></html>';
+        const body = () =>
+          new window.DOMParser().parseFromString(dirty, 'text/html').body;
+        assert.equal(DOMPurify.sanitize(dirty), 'Reply to &lt;a@b.c&gt;');
+        assert.equal(DOMPurify.sanitize(body()), 'Reply to &lt;a@b.c&gt;');
+        assert.equal(
+          DOMPurify.sanitize(body(), { RETURN_DOM: true }).outerHTML,
+          '<body>Reply to &lt;a@b.c&gt;</body>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(body(), { WHOLE_DOCUMENT: true }),
+          '<body>Reply to &lt;a@b.c&gt;</body>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'an html element whose content the mXSS probe matches is sanitized',
+      (assert) => {
+        const dirty = document.createElement('html');
+        dirty.appendChild(document.createComment(' x '));
+        dirty.appendChild(document.createTextNode('Reply to <a@b.c>'));
+        assert.equal(DOMPurify.sanitize(dirty), 'Reply to &lt;a@b.c&gt;');
+      }
+    );
+
+    QUnit.test(
+      'a body is sanitized like the string when body is forbidden',
+      (assert) => {
+        const body = new window.DOMParser().parseFromString(
+          '<p>a</p>',
+          'text/html'
+        ).body;
+        assert.equal(
+          DOMPurify.sanitize('<p>a</p>', { FORBID_TAGS: ['body'] }),
+          '<p>a</p>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(body, { FORBID_TAGS: ['body'] }),
+          '<p>a</p>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'the mXSS probe still removes elements below a body node',
+      (assert) => {
+        const body = new window.DOMParser().parseFromString(
+          '<p><!-- x -->Reply to &lt;a@b.c&gt;</p>',
+          'text/html'
+        ).body;
+        assert.equal(DOMPurify.sanitize(body), '');
+        assert.ok(
+          DOMPurify.removed.some((entry) => entry.element.nodeName === 'P')
+        );
+      }
+    );
+
+    QUnit.test(
+      'a body is sanitized like the string when its tag list lacks body',
+      (assert) => {
+        const dirty = '<p>a</p><i>b</i>';
+        const body = new window.DOMParser().parseFromString(
+          dirty,
+          'text/html'
+        ).body;
+        assert.equal(
+          DOMPurify.sanitize(dirty, { ALLOWED_TAGS: ['p'] }),
+          '<p>a</p>b'
+        );
+        assert.equal(
+          DOMPurify.sanitize(body, { ALLOWED_TAGS: ['p'] }),
+          '<p>a</p>b'
+        );
+      }
+    );
+
+    QUnit.test(
+      'a removed body root still has its attributes sanitized',
+      (assert) => {
+        const dirty =
+          '<body onclick="alert(1)" id=x><!-- x -->Reply to &lt;a@b.c&gt;</body>';
+        const body = () =>
+          new window.DOMParser().parseFromString(dirty, 'text/html').body;
+        assert.equal(
+          DOMPurify.sanitize(body(), { RETURN_DOM: true }).outerHTML,
+          '<body id="x">Reply to &lt;a@b.c&gt;</body>'
+        );
+        assert.equal(
+          DOMPurify.sanitize(body(), { WHOLE_DOCUMENT: true }),
+          '<body id="x">Reply to &lt;a@b.c&gt;</body>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'an html node is sanitized like the string when its tag list lacks html',
+      (assert) => {
+        const dirty = '<p>a</p><i>b</i>';
+        const documentElement = new window.DOMParser().parseFromString(
+          dirty,
+          'text/html'
+        ).documentElement;
+        assert.equal(
+          DOMPurify.sanitize(documentElement, { ALLOWED_TAGS: ['p'] }),
+          '<p>a</p>b'
+        );
+      }
+    );
+
+    QUnit.test(
+      'a forbidden html root does not throw for string input',
+      (assert) => {
+        assert.equal(
+          DOMPurify.sanitize('<html><body><p>a</p></body></html>', {
+            WHOLE_DOCUMENT: true,
+            FORBID_TAGS: ['html'],
+          }),
+          '<html><head></head><body><p>a</p></body></html>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'a root in a foreign namespace named BODY or HTML is removed',
+      (assert) => {
+        const svgNamespace = 'http://www.w3.org/2000/svg';
+        const mathNamespace = 'http://www.w3.org/1998/Math/MathML';
+        const svgBody = document.createElementNS(svgNamespace, 'BODY');
+        const style = document.createElementNS(svgNamespace, 'style');
+        const anchor = document.createElementNS(svgNamespace, 'a');
+        anchor.setAttribute('id', '</style><img src=x onerror=alert(1)>');
+        style.appendChild(anchor);
+        svgBody.appendChild(style);
+        assert.equal(DOMPurify.sanitize(svgBody, { SAFE_FOR_XML: false }), '');
+        assert.equal(
+          DOMPurify.sanitize(svgBody, { SAFE_FOR_XML: false, RETURN_DOM: true })
+            .innerHTML,
+          ''
+        );
+        const mathHtml = document.createElementNS(mathNamespace, 'HTML');
+        mathHtml.appendChild(document.createElementNS(mathNamespace, 'mi'));
+        assert.equal(DOMPurify.sanitize(mathHtml), '');
+      }
+    );
+
     // =======================================================================
     // Hooks
     // =======================================================================
@@ -8282,6 +8500,73 @@
           { KEEP_CONTENT: true }
         );
         assert.equal(clean, '', 'content dropped under KEEP_CONTENT: ' + clean);
+      }
+    );
+
+    QUnit.test(
+      'IN_PLACE: no armed <selectedcontent> mirror copy is left behind',
+      (assert) => {
+        // Removing `multiple` and `selected` makes the engine mirror the
+        // still-dirty option into <selectedcontent>, then replace that copy.
+        // The replaced copy is in no list DOMPurify keeps. Some Chromium
+        // versions only mirror in a tree that was connected once, hence the
+        // parse-and-adopt. Trivially green in engines that do not mirror.
+        if (typeof window.MutationObserver !== 'function') {
+          assert.ok(true, 'no MutationObserver in this environment; skipping');
+          return;
+        }
+
+        const option =
+          '<option selected="javascript:1"><img src="x" onerror="alert(1)">' +
+          '</option><option>b</option>';
+        const vectors = [
+          '<select multiple="javascript:1">' +
+            option +
+            '<selectedcontent></selectedcontent></select>',
+          '<select multiple="javascript:1"><selectedcontent></selectedcontent>' +
+            option +
+            '</select>',
+        ];
+
+        vectors.forEach((vector) => {
+          const parsed = new window.DOMParser().parseFromString(
+            '<div>' + vector + '</div>',
+            'text/html'
+          );
+          const root = document.adoptNode(parsed.body.firstChild);
+          const targets = Array.from(root.querySelectorAll('selectedcontent'));
+
+          const observer = new window.MutationObserver(() => {});
+          observer.observe(root, { childList: true, subtree: true });
+          targets.forEach((target) => {
+            observer.observe(target, { childList: true });
+          });
+          DOMPurify.sanitize(root, { IN_PLACE: true });
+          const records = observer.takeRecords();
+          observer.disconnect();
+
+          let armed = 0;
+          records.forEach((record) => {
+            record.removedNodes.forEach((node) => {
+              if (node.nodeType !== 1) {
+                return;
+              }
+
+              const elements = [node].concat(
+                Array.from(node.querySelectorAll('*'))
+              );
+              elements.forEach((element) => {
+                armed += element.hasAttribute('onerror') ? 1 : 0;
+              });
+            });
+          });
+
+          assert.equal(armed, 0, 'no detached node keeps its handler');
+          assert.notOk(
+            /selectedcontent|onerror/i.test(root.innerHTML),
+            'returned tree is clean: ' + root.innerHTML
+          );
+        });
       }
     );
 
