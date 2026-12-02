@@ -1,4 +1,4 @@
-/*! @license DOMPurify 3.5.0 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.0/LICENSE */
+/*! @license DOMPurify 3.5.1 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.1/LICENSE */
 "use strict";
 function _OverloadYield(e, d) {
 	this.v = e, this.k = d;
@@ -8,28 +8,26 @@ function _arrayLikeToArray(r, a) {
 	for (var e = 0, n = Array(a); e < a; e++) n[e] = r[e];
 	return n;
 }
-function _arrayWithHoles(r) {
-	if (Array.isArray(r)) return r;
-}
-function _iterableToArrayLimit(r, l) {
-	var t = null == r ? null : "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"];
-	if (null != t) {
-		var e, n, i, u, a = [], f = !0, o = !1;
+function _iterableToArrayLimit(r, t) {
+	var e = null == r ? null : "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"];
+	if (Array.isArray(r) && (null == e || e === ("undefined" != typeof Symbol && [][Symbol.iterator]) || e === []["@@iterator"])) return r;
+	if (null != e) {
+		var l, n, i, a, u = [], o = !0, f = !1;
 		try {
-			if (i = (t = t.call(r)).next, 0 === l) {
-				if (Object(t) !== t) return;
-				f = !1;
-			} else for (; !(f = (e = i.call(t)).done) && (a.push(e.value), a.length !== l); f = !0);
+			if (i = (e = e.call(r)).next, 0 === t) {
+				if (Object(e) !== e) return;
+				o = !1;
+			} else for (; !(o = (l = i.call(e)).done) && (u.push(l.value), u.length !== t); o = !0);
 		} catch (r) {
-			o = !0, n = r;
+			f = !0, n = r;
 		} finally {
 			try {
-				if (!f && null != t.return && (u = t.return(), Object(u) !== u)) return;
+				if (!o && null != e.return && (a = e.return(), Object(a) !== a)) return;
 			} finally {
-				if (o) throw n;
+				if (f) throw n;
 			}
 		}
-		return a;
+		return u;
 	}
 }
 function _nonIterableRest() {
@@ -37,7 +35,7 @@ function _nonIterableRest() {
 }
 /*! regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE */
 function _slicedToArray(r, e) {
-	return _arrayWithHoles(r) || _iterableToArrayLimit(r, e) || _unsupportedIterableToArray(r, e) || _nonIterableRest();
+	return _iterableToArrayLimit(r, e) || _unsupportedIterableToArray(r, e) || _nonIterableRest();
 }
 function _unsupportedIterableToArray(r, a) {
 	if (r) {
@@ -1095,7 +1093,7 @@ const _resolveObjectOption = function _resolveObjectOption(cfg, key, fallback) {
 function createDOMPurify() {
 	let window = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : getGlobal();
 	const DOMPurify = (root) => createDOMPurify(root);
-	DOMPurify.version = "3.5.0";
+	DOMPurify.version = "3.5.1";
 	DOMPurify.removed = [];
 	if (!window || !window.document || window.document.nodeType !== NODE_TYPE.document || !window.Element) {
 		DOMPurify.isSupported = false;
