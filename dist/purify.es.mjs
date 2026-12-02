@@ -2099,10 +2099,11 @@ function createDOMPurify() {
 	* @param currentNode the node to inspect
 	* @param tagName the node's transformCaseFunc'd tag name
 	* @param nodeType the node's type, read through the cached getter
+	* @param root the current walk root
 	* @return true if the node must be removed
 	*/
-	const _isUnsafeNode = function _isUnsafeNode(currentNode, tagName, nodeType) {
-		if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
+	const _isUnsafeNode = function _isUnsafeNode(currentNode, tagName, nodeType, root) {
+		if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
 		if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && _isMalformedElement(currentNode, tagName)) return true;
 		if (nodeType === NODE_TYPE.processingInstruction) return true;
 		if (SAFE_FOR_XML && nodeType === NODE_TYPE.comment && regExpTest(COMMENT_UNSAFE, currentNode.data)) return true;
@@ -2206,7 +2207,7 @@ function createDOMPurify() {
 			allowedTags: ALLOWED_TAGS
 		});
 		if (_handleHookDetachedNode(currentNode, root)) return true;
-		if (_isUnsafeNode(currentNode, tagName, nodeType)) {
+		if (_isUnsafeNode(currentNode, tagName, nodeType, root)) {
 			_forceRemove(currentNode);
 			return true;
 		}

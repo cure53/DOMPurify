@@ -2107,17 +2107,22 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
    * @param currentNode the node to inspect
    * @param tagName the node's transformCaseFunc'd tag name
    * @param nodeType the node's type, read through the cached getter
+   * @param root the current walk root
    * @return true if the node must be removed
    */
   const _isUnsafeNode = function (
     currentNode: any,
     tagName: string,
-    nodeType: number
+    nodeType: number,
+    root: Node
   ): boolean {
-    /* Detect mXSS attempts abusing namespace confusion */
+    /* Detect mXSS attempts abusing namespace confusion. The body below the
+       walk root is exempt: its text serializes escaped, and its children
+       are checked one by one, as for a body walk root. */
     if (
       SAFE_FOR_XML &&
       nodeType === NODE_TYPE.element &&
+      !(tagName === 'body' && getParentNode(currentNode) === root) &&
       currentNode.hasChildNodes() &&
       !_isNode(currentNode.firstElementChild) &&
       regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.textContent) &&
@@ -2336,7 +2341,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     }
 
     /* Remove mXSS vectors, processing instructions and risky comments */
-    if (_isUnsafeNode(currentNode, tagName, nodeType)) {
+    if (_isUnsafeNode(currentNode, tagName, nodeType, root)) {
       _forceRemove(currentNode);
       return true;
     }
