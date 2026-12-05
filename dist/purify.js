@@ -1879,16 +1879,23 @@
 				return true;
 			});
 		};
+		const _removeForceBodySentinel = function _removeForceBodySentinel(doc, fallbackBody) {
+			const body = doc.body || NAMESPACE === HTML_NAMESPACE && getElementsByTagName.call(doc, "body")[0] || fallbackBody;
+			const firstChild = body && body.firstChild;
+			if (firstChild && _readNodeType(firstChild) === NODE_TYPE.element && transformCaseFunc(_readNodeName(firstChild)) === "remove") _forceRemove(firstChild);
+		};
 		/**
 		* _initDocument
 		*
 		* @param dirty - a string of dirty markup
+		* @param forceBody - whether to prepend the FORCE_BODY sentinel
 		* @return a DOM, filled with the dirty markup
 		*/
 		const _initDocument = function _initDocument(dirty) {
+			let forceBody = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : FORCE_BODY;
 			let doc = null;
 			let leadingWhitespace = null;
-			if (FORCE_BODY) dirty = "<remove></remove>" + dirty;
+			if (forceBody) dirty = "<remove></remove>" + dirty;
 			else {
 				const matches = stringMatch(dirty, LEADING_WHITESPACE);
 				leadingWhitespace = matches && matches[0];
@@ -1905,6 +1912,7 @@
 				} catch (_) {}
 			}
 			const body = doc.body || doc.documentElement;
+			if (forceBody) _removeForceBodySentinel(doc, body);
 			if (dirty && leadingWhitespace) body.insertBefore(document.createTextNode(leadingWhitespace), body.childNodes[0] || null);
 			if (NAMESPACE === HTML_NAMESPACE) return getElementsByTagName.call(doc, WHOLE_DOCUMENT ? "html" : "body")[0];
 			return WHOLE_DOCUMENT ? doc.documentElement : body;
@@ -2527,7 +2535,7 @@
 				IN_PLACE_VISITED = setCreate();
 				IN_PLACE_RETURNS = mapCreate();
 			} else if (_isNode(dirty)) {
-				body = _initDocument("<!---->");
+				body = _initDocument("<!---->", false);
 				const scratchDocument = body.ownerDocument;
 				importedNode = scratchDocument.importNode(dirty, true);
 				const isHtmlElement = importedNode.nodeType === NODE_TYPE.element && _readNamespaceURI(importedNode) === HTML_NAMESPACE;
@@ -2544,7 +2552,6 @@
 				body = _initDocument(dirty);
 				if (!body) return RETURN_DOM ? null : RETURN_TRUSTED_TYPE ? emptyHTML : "";
 			}
-			if (body && FORCE_BODY) _forceRemove(body.firstChild);
 			const walkRoot = inPlace ? dirty : body;
 			let mirrorObserver = null;
 			try {

@@ -5590,6 +5590,63 @@
       }
     );
 
+    QUnit.test(
+      'FORCE_BODY=true with WHOLE_DOCUMENT=true preserves <head>',
+      (assert) => {
+        assert.equal(
+          DOMPurify.sanitize('<p>hello</p>', {
+            FORCE_BODY: true,
+            WHOLE_DOCUMENT: true,
+          }),
+          '<html><head></head><body><p>hello</p></body></html>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'FORCE_BODY=true does not strip or throw on body and html DOM nodes',
+      (assert) => {
+        const doc = new window.DOMParser().parseFromString(
+          '<p>hello</p>',
+          'text/html'
+        );
+        assert.equal(
+          DOMPurify.sanitize(doc.body, { FORCE_BODY: true }),
+          '<p>hello</p>'
+        );
+
+        const emptyDoc = new window.DOMParser().parseFromString(
+          '',
+          'text/html'
+        );
+        assert.equal(
+          DOMPurify.sanitize(emptyDoc.body, { FORCE_BODY: true }),
+          ''
+        );
+
+        assert.equal(
+          DOMPurify.sanitize(doc.documentElement, {
+            FORCE_BODY: true,
+            WHOLE_DOCUMENT: true,
+          }),
+          '<html><head></head><body><p>hello</p></body></html>'
+        );
+      }
+    );
+
+    QUnit.test(
+      'FORCE_BODY=true does not throw on empty input in SVG namespace',
+      (assert) => {
+        assert.equal(
+          DOMPurify.sanitize('', {
+            NAMESPACE: 'http://www.w3.org/2000/svg',
+            FORCE_BODY: true,
+          }),
+          ''
+        );
+      }
+    );
+
     // =======================================================================
     // Config: RETURN_TRUSTED_TYPE
     // =======================================================================

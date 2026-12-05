@@ -1721,18 +1721,41 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     });
   };
 
+  const _removeForceBodySentinel = function (
+    doc: Document,
+    fallbackBody: Element | null
+  ): void {
+    const body =
+      doc.body ||
+      (NAMESPACE === HTML_NAMESPACE &&
+        getElementsByTagName.call(doc, 'body')[0]) ||
+      fallbackBody;
+    const firstChild = body && body.firstChild;
+    if (
+      firstChild &&
+      _readNodeType(firstChild) === NODE_TYPE.element &&
+      transformCaseFunc(_readNodeName(firstChild)) === 'remove'
+    ) {
+      _forceRemove(firstChild);
+    }
+  };
+
   /**
    * _initDocument
    *
    * @param dirty - a string of dirty markup
+   * @param forceBody - whether to prepend the FORCE_BODY sentinel
    * @return a DOM, filled with the dirty markup
    */
-  const _initDocument = function (dirty: string): Document {
+  const _initDocument = function (
+    dirty: string,
+    forceBody = FORCE_BODY
+  ): Document {
     /* Create a HTML document */
     let doc = null;
     let leadingWhitespace = null;
 
-    if (FORCE_BODY) {
+    if (forceBody) {
       dirty = '<remove></remove>' + dirty;
     } else {
       /* If FORCE_BODY isn't used, leading whitespace needs to be preserved manually */
@@ -1775,6 +1798,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     }
 
     const body = doc.body || doc.documentElement;
+
+    if (forceBody) {
+      _removeForceBodySentinel(doc, body);
+    }
 
     if (dirty && leadingWhitespace) {
       body.insertBefore(
@@ -3012,7 +3039,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     } else if (_isNode(dirty)) {
       /* If dirty is a DOM element, append to an empty document to avoid
          elements being stripped by the parser */
-      body = _initDocument('<!---->');
+      body = _initDocument('<!---->', false);
       const scratchDocument = body.ownerDocument;
       importedNode = scratchDocument.importNode(dirty, true);
       /* An HTML body or html node takes the place of the scratch document's
@@ -3066,11 +3093,6 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       if (!body) {
         return RETURN_DOM ? null : RETURN_TRUSTED_TYPE ? emptyHTML : '';
       }
-    }
-
-    /* Remove first element node (ours) if FORCE_BODY is set */
-    if (body && FORCE_BODY) {
-      _forceRemove(body.firstChild);
     }
 
     /* Get node iterator */
