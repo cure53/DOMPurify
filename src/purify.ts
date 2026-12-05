@@ -1721,22 +1721,11 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     });
   };
 
-  const _removeForceBodySentinel = function (
-    doc: Document,
-    fallbackBody: Element | null
-  ): void {
-    const body =
-      doc.body ||
-      (NAMESPACE === HTML_NAMESPACE &&
-        getElementsByTagName.call(doc, 'body')[0]) ||
-      fallbackBody;
-    const firstChild = body && body.firstChild;
-    if (
-      firstChild &&
-      _readNodeType(firstChild) === NODE_TYPE.element &&
-      transformCaseFunc(_readNodeName(firstChild)) === 'remove'
-    ) {
-      _forceRemove(firstChild);
+  /* Remove the element FORCE_BODY put first, it is missing if parsing failed */
+  const _removeForceBodyElement = function (body: Element): void {
+    const first = body.firstChild;
+    if (first && transformCaseFunc(_readNodeName(first)) === 'remove') {
+      _forceRemove(first);
     }
   };
 
@@ -1744,18 +1733,14 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
    * _initDocument
    *
    * @param dirty - a string of dirty markup
-   * @param forceBody - whether to prepend the FORCE_BODY sentinel
    * @return a DOM, filled with the dirty markup
    */
-  const _initDocument = function (
-    dirty: string,
-    forceBody = FORCE_BODY
-  ): Document {
+  const _initDocument = function (dirty: string): Document {
     /* Create a HTML document */
     let doc = null;
     let leadingWhitespace = null;
 
-    if (forceBody) {
+    if (FORCE_BODY) {
       dirty = '<remove></remove>' + dirty;
     } else {
       /* If FORCE_BODY isn't used, leading whitespace needs to be preserved manually */
@@ -1799,8 +1784,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
     const body = doc.body || doc.documentElement;
 
-    if (forceBody) {
-      _removeForceBodySentinel(doc, body);
+    if (FORCE_BODY) {
+      _removeForceBodyElement(body);
     }
 
     if (dirty && leadingWhitespace) {
@@ -3039,7 +3024,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     } else if (_isNode(dirty)) {
       /* If dirty is a DOM element, append to an empty document to avoid
          elements being stripped by the parser */
-      body = _initDocument('<!---->', false);
+      body = _initDocument('<!---->');
       const scratchDocument = body.ownerDocument;
       importedNode = scratchDocument.importNode(dirty, true);
       /* An HTML body or html node takes the place of the scratch document's

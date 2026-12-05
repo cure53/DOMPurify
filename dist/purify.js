@@ -1,4 +1,4 @@
-/*! @license DOMPurify 3.5.1 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.1/LICENSE */
+/*! @license DOMPurify undefined | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/undefined/LICENSE */
 (function(global, factory) {
 	typeof exports === "object" && typeof module !== "undefined" ? module.exports = factory() : typeof define === "function" && define.amd ? define([], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, global.DOMPurify = factory());
 })(this, function() {
@@ -1096,7 +1096,7 @@
 	function createDOMPurify() {
 		let window = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : getGlobal();
 		const DOMPurify = (root) => createDOMPurify(root);
-		DOMPurify.version = "3.5.1";
+		DOMPurify.version = "undefined";
 		DOMPurify.removed = [];
 		if (!window || !window.document || window.document.nodeType !== NODE_TYPE.document || !window.Element) {
 			DOMPurify.isSupported = false;
@@ -1879,23 +1879,20 @@
 				return true;
 			});
 		};
-		const _removeForceBodySentinel = function _removeForceBodySentinel(doc, fallbackBody) {
-			const body = doc.body || NAMESPACE === HTML_NAMESPACE && getElementsByTagName.call(doc, "body")[0] || fallbackBody;
-			const firstChild = body && body.firstChild;
-			if (firstChild && _readNodeType(firstChild) === NODE_TYPE.element && transformCaseFunc(_readNodeName(firstChild)) === "remove") _forceRemove(firstChild);
+		const _removeForceBodyElement = function _removeForceBodyElement(body) {
+			const first = body.firstChild;
+			if (first && transformCaseFunc(_readNodeName(first)) === "remove") _forceRemove(first);
 		};
 		/**
 		* _initDocument
 		*
 		* @param dirty - a string of dirty markup
-		* @param forceBody - whether to prepend the FORCE_BODY sentinel
 		* @return a DOM, filled with the dirty markup
 		*/
 		const _initDocument = function _initDocument(dirty) {
-			let forceBody = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : FORCE_BODY;
 			let doc = null;
 			let leadingWhitespace = null;
-			if (forceBody) dirty = "<remove></remove>" + dirty;
+			if (FORCE_BODY) dirty = "<remove></remove>" + dirty;
 			else {
 				const matches = stringMatch(dirty, LEADING_WHITESPACE);
 				leadingWhitespace = matches && matches[0];
@@ -1912,7 +1909,7 @@
 				} catch (_) {}
 			}
 			const body = doc.body || doc.documentElement;
-			if (forceBody) _removeForceBodySentinel(doc, body);
+			if (FORCE_BODY) _removeForceBodyElement(body);
 			if (dirty && leadingWhitespace) body.insertBefore(document.createTextNode(leadingWhitespace), body.childNodes[0] || null);
 			if (NAMESPACE === HTML_NAMESPACE) return getElementsByTagName.call(doc, WHOLE_DOCUMENT ? "html" : "body")[0];
 			return WHOLE_DOCUMENT ? doc.documentElement : body;
@@ -2535,7 +2532,7 @@
 				IN_PLACE_VISITED = setCreate();
 				IN_PLACE_RETURNS = mapCreate();
 			} else if (_isNode(dirty)) {
-				body = _initDocument("<!---->", false);
+				body = _initDocument("<!---->");
 				const scratchDocument = body.ownerDocument;
 				importedNode = scratchDocument.importNode(dirty, true);
 				const isHtmlElement = importedNode.nodeType === NODE_TYPE.element && _readNamespaceURI(importedNode) === HTML_NAMESPACE;

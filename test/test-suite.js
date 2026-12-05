@@ -5604,7 +5604,7 @@
     );
 
     QUnit.test(
-      'FORCE_BODY=true does not strip or throw on body and html DOM nodes',
+      'FORCE_BODY=true does not strip or throw on body DOM nodes',
       (assert) => {
         const doc = new window.DOMParser().parseFromString(
           '<p>hello</p>',
@@ -5623,7 +5623,16 @@
           DOMPurify.sanitize(emptyDoc.body, { FORCE_BODY: true }),
           ''
         );
+      }
+    );
 
+    QUnit.test(
+      'FORCE_BODY=true with WHOLE_DOCUMENT=true preserves <head> on html DOM node',
+      (assert) => {
+        const doc = new window.DOMParser().parseFromString(
+          '<p>hello</p>',
+          'text/html'
+        );
         assert.equal(
           DOMPurify.sanitize(doc.documentElement, {
             FORCE_BODY: true,
@@ -5635,10 +5644,17 @@
     );
 
     QUnit.test(
-      'FORCE_BODY=true does not throw on empty input in SVG namespace',
+      'FORCE_BODY=true does not throw on empty or malformed XML in SVG namespace',
       (assert) => {
         assert.equal(
           DOMPurify.sanitize('', {
+            NAMESPACE: 'http://www.w3.org/2000/svg',
+            FORCE_BODY: true,
+          }),
+          ''
+        );
+        assert.equal(
+          DOMPurify.sanitize('<a', {
             NAMESPACE: 'http://www.w3.org/2000/svg',
             FORCE_BODY: true,
           }),
