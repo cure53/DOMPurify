@@ -181,7 +181,7 @@
   "overrides": {
     "js-yaml": "^4.2.0",
     "purify-edge": {
-      "dompurify": "3.4.17"
+      "dompurify": "3.5.1"
     },
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.3"
