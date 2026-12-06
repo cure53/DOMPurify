@@ -35,3 +35,8 @@
 #   GHSA-g3hv-75wg-m249 (minimatch) now covers only >= 7.0.0, < 11.0.1, so
 #   the 3.1.5 and 11.0.9 copies are outside it. GHSA-vfj7-8cjw-p6xm (braces)
 #   was withdrawn on 2026-10-23.
+#
+# 2026-12: GHSA-c6wh-w8c3-cv3g (glob <= 14.0.5) fixed without a suppression.
+#   eslint 8 pulled glob 7.2.3 via file-entry-cache 6 -> flat-cache 3 ->
+#   rimraf 3; an override moves eslint to file-entry-cache 8 (flat-cache 4,
+#   no rimraf/glob). The only glob left in the tree is 14.0.7.
