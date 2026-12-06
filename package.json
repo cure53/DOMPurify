@@ -196,6 +196,9 @@
     },
     "rimraf@^6.0.1": {
       "glob": "^14.0.3"
+    },
+    "eslint": {
+      "file-entry-cache": "^8.0.0"
     }
   }
 }
