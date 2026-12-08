@@ -28,7 +28,7 @@
     "test:browser:legacy": "node test/browser/legacy-runner.js",
     "test:ci": "cross-env NODE_ENV=test npm run test:jsdom && npm run test:browser",
     "test:fuzz": "cross-env NODE_ENV=test node test/fuzz/sanitize.fast-check.js",
-    "coverage": "rimraf .nyc_output coverage dist/purify.cov.cjs.js && npm run build:cov && cross-env NODE_ENV=test DOMPURIFY_COV=1 node test/jsdom-node-runner --dot && nyc report --reporter=html --reporter=text --report-dir=coverage",
+    "coverage": "rimraf .nyc_output coverage && npm run build:cov && cross-env NODE_ENV=test DOMPURIFY_COV=1 node test/jsdom-node-runner --dot && nyc report --reporter=html --reporter=text --report-dir=coverage",
     "verify-typescript": "node ./typescript/verify.js"
   },
   "main": "./dist/purify.cjs.js",
@@ -54,6 +54,7 @@
   },
   "files": [
     "dist",
+    "!dist/purify.cov.*",
     "src",
     "LICENSE-MPL"
   ],
