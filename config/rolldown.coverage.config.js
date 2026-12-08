@@ -28,7 +28,7 @@ module.exports = {
   },
   experimental: { attachDebugInfo: 'none' },
   output: {
-    file: 'dist/purify.cov.cjs.js',
+    file: 'coverage/purify.cov.cjs.js',
     format: 'cjs',
     name: 'DOMPurify',
     exports: 'default',

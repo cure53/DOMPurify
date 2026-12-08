@@ -581,7 +581,7 @@ These are our npm scripts:
   - `npm run test:fuzz` to run a small fuzzer covering `sanitize()` and CONFIG
 - `npm run bench` to run the jsdom micro-benchmark over the built `dist/purify.cjs` (build first; `--json` and `--compare a.json b.json` support A/B runs across branches - results are directional, confirm user-facing claims in real browsers)
 - `npm run coverage` to build an instrumented bundle, run the jsdom suite, and write a local HTML line/branch coverage report to `coverage/index.html` (jsdom scope only, not run in CI)
-  - `npm run build:cov` to only build the instrumented coverage bundle
+  - `npm run build:cov` to only build the instrumented coverage bundle (written to `coverage/`, never to `dist/`)
 - `npm run lint` to lint the sources using ESLint via xo
 - `npm run format` to format JavaScript/TypeScript and Markdown sources with Prettier
   - `npm run format:js` to only format JavaScript/TypeScript sources
