@@ -1252,6 +1252,91 @@
     });
 
     QUnit.test(
+      'template scrub covers text reparsed out of captions after a parse-time patch',
+      (assert) => {
+        // Declarative partial updates expand <template for> while the HTML
+        // parser runs. A marker inside a <caption> lets the patch insert
+        // captions/table structure there, a shape the parser repairs by
+        // closing the caption and foster-parenting text on the next parse.
+        const payload = "Object.constructor('window.__pwn=1')()";
+        const dirty =
+          '{<table><caption><?marker name="a"></caption></table>' +
+          '<template for="a"><caption>q</caption>{' +
+          payload +
+          '}<caption>r</caption>}</template>';
+        const config = { SAFE_FOR_TEMPLATES: true };
+        const marker = /\{\{|\}\}|\$\{|<%|%>/;
+        const reparseText = (html) => {
+          const div = document.createElement('div');
+          div.innerHTML = html;
+          return div.textContent;
+        };
+        const reparseBodyText = (html) =>
+          new window.DOMParser().parseFromString(html, 'text/html').body
+            .textContent;
+        const live = '{{' + payload + '}}';
+
+        const clean = DOMPurify.sanitize(dirty, config);
+        assert.notOk(marker.test(clean), `no markers in output: ${clean}`);
+        assert.notOk(
+          reparseText(clean).includes(live),
+          `no reassembled expression: ${reparseText(clean)}`
+        );
+
+        const dom = DOMPurify.sanitize(dirty, {
+          ...config,
+          RETURN_DOM: true,
+        });
+        assert.notOk(
+          reparseText(dom.innerHTML).includes(live),
+          `no reassembled expression in RETURN_DOM: ${dom.innerHTML}`
+        );
+
+        const fragment = DOMPurify.sanitize(dirty, {
+          ...config,
+          RETURN_DOM_FRAGMENT: true,
+        });
+        const holder = document.createElement('div');
+        holder.appendChild(fragment);
+        assert.notOk(
+          reparseText(holder.innerHTML).includes(live),
+          `no reassembled expression in fragment: ${holder.innerHTML}`
+        );
+
+        const whole = DOMPurify.sanitize(dirty, {
+          ...config,
+          WHOLE_DOCUMENT: true,
+        });
+        assert.notOk(
+          marker.test(whole),
+          `no markers in whole document output: ${whole}`
+        );
+        assert.notOk(
+          reparseBodyText(whole).includes(live),
+          `no reassembled expression in WHOLE_DOCUMENT: ${whole}`
+        );
+
+        const parsed = new window.DOMParser().parseFromString(
+          dirty,
+          'text/html'
+        ).body;
+        const fromNode = DOMPurify.sanitize(parsed, config);
+        assert.notOk(
+          reparseText(fromNode).includes(live),
+          `no reassembled expression from node input: ${fromNode}`
+        );
+
+        const root = document.createElement('div');
+        root.innerHTML = dirty;
+        DOMPurify.sanitize(root, { ...config, IN_PLACE: true });
+        assert.notOk(
+          reparseText(root.innerHTML).includes(live),
+          `no reassembled expression in IN_PLACE: ${root.innerHTML}`
+        );
+      }
+    );
+
+    QUnit.test(
       'template scrub covers markers split across kept elements',
       (assert) => {
         const config = { SAFE_FOR_TEMPLATES: true };

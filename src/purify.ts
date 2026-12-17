@@ -274,6 +274,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     'removeAttributeNode'
   );
   const getNextSibling = lookupGetter(ElementPrototype, 'nextSibling');
+  const closest = lookupGetter(ElementPrototype, 'closest');
   const getChildNodes = lookupGetter(ElementPrototype, 'childNodes');
   const getParentNode = lookupGetter(ElementPrototype, 'parentNode');
   const getShadowRoot = lookupGetter(ElementPrototype, 'shadowRoot');
@@ -1863,6 +1864,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
   /* Elements that hold table structure, and what the parser lets them hold */
   const TABLE_STRUCTURE = 'table,tbody,thead,tfoot,tr,colgroup';
+  const TABLE_REORDERING_PARTS =
+    'caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,' +
+    'td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,' +
+    'th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr';
   const TABLE_CONTENT = addToSet({}, [
     'caption',
     'colgroup',
@@ -1928,6 +1933,71 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
+   * Whether a table part sits inside a cell or caption with no table between,
+   * a shape the parser repairs by closing the cell or caption and moving the
+   * text that follows.
+   *
+   * @param root The root whose table nesting should be checked.
+   * @return true if the parser would reorder table content on a reparse
+   */
+  const _tablePartReorders = function (root: Element): boolean {
+    if (PARSER_MEDIA_TYPE === 'application/xhtml+xml') {
+      return false;
+    }
+
+    const parts = root.querySelectorAll?.(TABLE_REORDERING_PARTS);
+    if (!parts || parts.length === 0) {
+      return false;
+    }
+
+    let reorders = false;
+    arrayForEach(parts, (part: Element) => {
+      if (reorders) {
+        return;
+      }
+
+      const parent = getParentNode(part);
+      const nearest =
+        parent && _readNodeType(parent) === NODE_TYPE.element
+          ? closest(parent, 'table,caption,td,th')
+          : null;
+
+      if (nearest && stringToLowerCase(_readNodeName(nearest)) !== 'table') {
+        reorders = true;
+      }
+    });
+
+    return reorders;
+  };
+
+  /* Characters that begin / end a template marker across a text boundary */
+  const MARKER_TAIL_CHARS = '{}%$<';
+  const MARKER_HEAD_CHARS = '{}%>';
+
+  /**
+   * Whether any two text nodes could complete a marker if reordering brought
+   * them together.
+   *
+   * @param trailing characters ending text nodes
+   * @param leading characters starting text nodes
+   * @return true if a marker pair is possible
+   */
+  const _mayFormMarker = function (trailing: string, leading: string): boolean {
+    return (
+      (stringIndexOf(trailing, '{') !== -1 &&
+        stringIndexOf(leading, '{') !== -1) ||
+      (stringIndexOf(trailing, '}') !== -1 &&
+        stringIndexOf(leading, '}') !== -1) ||
+      (stringIndexOf(trailing, '$') !== -1 &&
+        stringIndexOf(leading, '{') !== -1) ||
+      (stringIndexOf(trailing, '<') !== -1 &&
+        stringIndexOf(leading, '%') !== -1) ||
+      (stringIndexOf(trailing, '%') !== -1 &&
+        stringIndexOf(leading, '>') !== -1)
+    );
+  };
+
+  /**
    * Normalizes `node` and strips template expressions from its own character
    * data. Template contents and shadow roots are not entered, their own
    * _sanitizeShadowDOM call scrubs them.
@@ -1939,6 +2009,9 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     node.normalize();
     const walker = _createNodeIterator(node, true);
     let previousText: CharacterData | null = null;
+    const trailingHalfNodes: CharacterData[] = [];
+    let trailingChars = '';
+    let leadingChars = '';
 
     let currentNode = walker.nextNode() as CharacterData | null;
     while (currentNode) {
@@ -1958,6 +2031,18 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
          nested form. If their boundary completes a marker, scrub the previous
          text as if the next character belonged to it. */
       if (data && _readNodeType(currentNode) === NODE_TYPE.text) {
+        const first = data[0];
+        const last = data.slice(-1);
+
+        if (stringIndexOf(MARKER_TAIL_CHARS, last) !== -1) {
+          trailingChars += last;
+          arrayPush(trailingHalfNodes, currentNode);
+        }
+
+        if (stringIndexOf(MARKER_HEAD_CHARS, first) !== -1) {
+          leadingChars += first;
+        }
+
         if (previousText) {
           const tail = previousText.data;
           // eslint-disable-next-line unicorn/prefer-at
@@ -1971,6 +2056,22 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       }
 
       currentNode = walker.nextNode() as CharacterData | null;
+    }
+
+    /* In a tree the parser repairs by moving text on a reparse, a marker can
+       form between text nodes that were not adjacent here. Strip the trailing
+       marker half off every text node in that case. */
+    if (
+      _mayFormMarker(trailingChars, leadingChars) &&
+      _tablePartReorders(node)
+    ) {
+      arrayForEach(trailingHalfNodes, (textNode: CharacterData) => {
+        textNode.data = stringReplace(
+          textNode.data,
+          EXPRESSIONS.TMPL_MARKER_TRAILING,
+          ''
+        );
+      });
     }
   };
 
