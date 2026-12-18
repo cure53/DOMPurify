@@ -2485,6 +2485,28 @@ function createDOMPurify() {
 		_sanitizeAttributes(node, root);
 		if (_isDocumentFragment(node.content)) _sanitizeShadowDOM2(node.content);
 	};
+	/**
+	* The engine copies the selected <option> into <selectedcontent>, and
+	* copies it again whenever the walk changes the selection, e.g. by removing
+	* a wrapper around the option. A copy made after the walk passed
+	* <selectedcontent> holds whatever the option held at that moment, so
+	* every surviving copy gets a pass of its own once the walk is done.
+	* Nothing to do unless a configuration allows the element; IN_PLACE has
+	* its own handling, see in-place.ts.
+	*
+	* @param root the walk root or a template's content
+	*/
+	const _sanitizeMirrorCopies = function _sanitizeMirrorCopies(root) {
+		var _root$querySelectorAl3;
+		if (!ALLOWED_TAGS.selectedcontent && !extraTagCheck) return;
+		const mirrors = (_root$querySelectorAl3 = root.querySelectorAll) === null || _root$querySelectorAl3 === void 0 ? void 0 : _root$querySelectorAl3.call(root, "selectedcontent");
+		if (!mirrors || mirrors.length === 0) return;
+		arrayForEach(arraySlice(mirrors), (mirror) => {
+			const iterator = _createNodeIterator(mirror);
+			let node = iterator.nextNode();
+			while (node = iterator.nextNode()) _sanitizeNode(node, mirror);
+		});
+	};
 	const _isSanitizedShadowRoot = function _isSanitizedShadowRoot(shadowRoot) {
 		return SANITIZED_SHADOW_ROOTS !== null && setHas(SANITIZED_SHADOW_ROOTS, shadowRoot);
 	};
@@ -2509,6 +2531,7 @@ function createDOMPurify() {
 				}
 			}
 		}
+		_sanitizeMirrorCopies(fragment);
 		if (SAFE_FOR_TEMPLATES) _scrubOwnCharacterData(fragment);
 		_executeHooks(hooks.afterSanitizeShadowDOM, fragment, null);
 	};
@@ -2625,6 +2648,7 @@ function createDOMPurify() {
 			const nodeIterator = _createNodeIterator(walkRoot);
 			while (currentNode = nodeIterator.nextNode()) _sanitizeNode(currentNode, walkRoot);
 			if (inPlace) inPlaceTree.sanitizeUnvisitedNodes(dirty, inPlaceNodes);
+			else _sanitizeMirrorCopies(body);
 		} catch (error) {
 			if (inPlace) inPlaceTree.failClosed(dirty, inPlaceNodes);
 			throw error;

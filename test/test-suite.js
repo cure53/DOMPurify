@@ -7020,9 +7020,10 @@
     // sanitizer that only inspects the static markup misses the eventual
     // script payload that the engine clones in.
     //
-    // Fix: forbid <selectedcontent> unless explicitly opted in. When
-    // opted in, refresh-after-sanitize: re-walk the subtree after
-    // letting the engine populate the mirror.
+    // Fix: remove <selectedcontent> unless a configuration allows it.
+    // That default is the guarantee. When the element is allowed, the
+    // copies get a sanitize pass of their own after the walk; this is
+    // best effort (see SECURITY.md), as the engine decides when it copies.
     // =======================================================================
 
     QUnit.module('Regression — selectedcontent (3.4.5)');
@@ -7042,10 +7043,11 @@
     });
 
     QUnit.test(
-      'refresh-after-sanitize covers post-clone mirror payload',
+      'allowed <selectedcontent> after the option holds no armed copy',
       (assert) => {
-        // Even if some configuration allows the selectedcontent element,
-        // the post-sanitize refresh should catch the cloned-in subtree.
+        // With the element allowed and placed after the option, the walk
+        // reaches the copy after it cleaned the option. The other order is
+        // covered by the adversarial review regressions further down.
         // Run only in real browsers where the engine implements the mirror.
         if (typeof window.HTMLSelectedContentElement === 'undefined') {
           assert.ok(
@@ -9850,6 +9852,51 @@
           }
         );
         assert.deepEqual(seen.sort(), ['@foo', 'x-y']);
+      }
+    );
+
+    /*
+     * Reported by nso731221. With <selectedcontent> allowed and placed before
+     * the selected <option>, removing a wrapper around the option made the
+     * engine copy the option, still unsanitized, into the <selectedcontent>
+     * the walk had already passed. Outside IN_PLACE nothing looked at that
+     * copy again. Every surviving copy now gets its own pass after the walk.
+     */
+    QUnit.test(
+      'allowed <selectedcontent> holds no armed copy made mid-walk',
+      (assert) => {
+        if (typeof window.HTMLSelectedContentElement === 'undefined') {
+          assert.ok(true, 'engine does not implement selectedcontent');
+          return;
+        }
+
+        const dirty =
+          '<select><button><selectedcontent></selectedcontent></button>' +
+          '<foo><option selected><img src=x onerror="alert(1)"></option></foo></select>';
+        const configs = [
+          { ADD_TAGS: ['selectedcontent'] },
+          { ADD_TAGS: (tagName) => tagName === 'selectedcontent' },
+          { ADD_TAGS: ['selectedcontent'], KEEP_CONTENT: false },
+        ];
+        configs.forEach((config) => {
+          const clean = DOMPurify.sanitize(dirty, config);
+          assert.notOk(/onerror/i.test(clean), `string output: ${clean}`);
+        });
+
+        const fragment = DOMPurify.sanitize(`<div>${dirty}</div>`, {
+          ADD_TAGS: ['selectedcontent'],
+          RETURN_DOM_FRAGMENT: true,
+        });
+        assert.notOk(
+          /onerror/i.test(fragment.firstChild.outerHTML),
+          'returned DOM'
+        );
+
+        assert.equal(
+          DOMPurify.sanitize(dirty),
+          '<select><button></button><option selected=""><img src="x"></option></select>',
+          'the default still removes the element'
+        );
       }
     );
   };
