@@ -195,6 +195,8 @@ window.trustedTypes.createPolicy('default', {
 
 When no `TRUSTED_TYPES_POLICY` is supplied, DOMPurify attempts to create its own internal Trusted Types policy named `dompurify`. If your page already defines its own policy together with a strict CSP (for example `trusted-types my-organization`) that does not allow a policy named `dompurify`, this attempt is blocked by the browser and logs a `TrustedTypes policy dompurify could not be created.` warning along with a CSP violation.
 
+A policy passed as `TRUSTED_TYPES_POLICY` stays active for later `sanitize` calls that pass none: it receives their input and signs their output until you pass another policy, pass `null`, or call `DOMPurify.clearConfig()`.
+
 To stop DOMPurify from creating its internal fallback policy, pass `TRUSTED_TYPES_POLICY: null`. This is the right choice when you call `DOMPurify.sanitize` from inside your own policy's `createHTML`, and it means you do not have to add `dompurify` to your CSP's `trusted-types` allowlist.
 
 ```js
@@ -286,6 +288,7 @@ const clean = DOMPurify.sanitize(dirty, { ADD_TAGS: ['my-tag'] });
 const clean = DOMPurify.sanitize(dirty, { ADD_ATTR: ['my-attr'] });
 
 // use functions to control which additional tags and attributes are allowed
+// (they extend the allow-lists, so they are only called for names that are not allowed already)
 const allowlist = {
   one: ['attribute-one'],
   two: ['attribute-two'],

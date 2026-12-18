@@ -1750,7 +1750,8 @@
     QUnit.test(
       'a nested sanitize() call keeps a persistent setConfig() intact',
       (assert) => {
-        const dirty = '<b title="t">a</b><i>b</i><a href="https://x.test/">c</a>';
+        const dirty =
+          '<b title="t">a</b><i>b</i><a href="https://x.test/">c</a>';
         DOMPurify.setConfig({ ALLOWED_TAGS: ['b'], ALLOWED_ATTR: ['title'] });
         try {
           const expected = DOMPurify.sanitize(dirty);
@@ -1799,7 +1800,8 @@
     QUnit.test(
       'a nested sanitize() call from a config callback does not change the outer call',
       (assert) => {
-        const dirty = '<foo-bar>a</foo-bar><i>b</i><a href="https://x.test/">c</a>';
+        const dirty =
+          '<foo-bar>a</foo-bar><i>b</i><a href="https://x.test/">c</a>';
         const outer = (tagNameCheck) => ({
           ALLOWED_TAGS: ['i'],
           CUSTOM_ELEMENT_HANDLING: { tagNameCheck },
@@ -9517,6 +9519,252 @@
           /p\{color:red\}/.test(out),
           `legitimate CSS must survive - got: ${out}`
         );
+      }
+    );
+
+    QUnit.module('Adversarial review (2026-12) regressions');
+
+    /*
+     * A nested shadow root was reached twice: once from the walk for attached
+     * roots and once from the root hosting it, and each of those repeated the
+     * work for everything below. Depth n cost 2^n passes, and hooks fired as
+     * often. Every root is now sanitized once per call.
+     */
+    QUnit.test(
+      'nested shadow roots are sanitized once each, not 2^depth times',
+      (assert) => {
+        const root = document.createElement('div');
+        if (typeof root.attachShadow !== 'function') {
+          assert.expect(0);
+          return;
+        }
+
+        const depth = 12;
+        let host = root;
+        for (let i = 0; i < depth; i++) {
+          const shadow = host.attachShadow({ mode: 'open' });
+          const child = document.createElement('div');
+          child.setAttribute('onclick', 'alert(1)');
+          shadow.appendChild(child);
+          host = child;
+        }
+
+        let calls = 0;
+        DOMPurify.addHook('uponSanitizeShadowNode', () => {
+          calls++;
+        });
+        try {
+          DOMPurify.sanitize(root, { IN_PLACE: true });
+        } finally {
+          DOMPurify.removeAllHooks();
+        }
+
+        assert.equal(calls, depth, 'one hook call per shadow node');
+
+        let node = root;
+        let armed = 0;
+        while (node.shadowRoot) {
+          node = node.shadowRoot.firstChild;
+          armed += node.hasAttribute('onclick') ? 1 : 0;
+        }
+
+        assert.equal(armed, 0, 'every level was sanitized');
+      }
+    );
+
+    /*
+     * The IN_PLACE pre-pass removed range markers through
+     * Element.prototype.remove, which throws on comments and processing
+     * instructions; the error was swallowed and the markers stayed until the
+     * walk reached them.
+     */
+    QUnit.test(
+      'IN_PLACE pre-pass removes markup comments before the walk starts',
+      (assert) => {
+        const root = document.createElement('div');
+        root.innerHTML = 'a<!--<x-->b';
+        const seen = [];
+        DOMPurify.addHook('beforeSanitizeElements', (node) => {
+          seen.push(node.nodeName);
+        });
+        try {
+          DOMPurify.sanitize(root, { IN_PLACE: true });
+        } finally {
+          DOMPurify.removeAllHooks();
+        }
+
+        assert.equal(root.innerHTML, 'ab');
+        assert.equal(
+          seen.indexOf('#comment'),
+          -1,
+          'the comment was gone before the walk'
+        );
+        assert.equal(DOMPurify.removed.length, 1, 'and was still recorded');
+      }
+    );
+
+    /*
+     * _forceRemove went through the parent's own removeChild and fell back to
+     * Element.prototype.remove. With SANITIZE_DOM off, a form control that
+     * re-associates mid-walk can shadow removeChild after the form was
+     * checked, and the fallback throws "Illegal invocation" on a comment.
+     */
+    QUnit.test(
+      'removal does not depend on the removeChild of the parent form',
+      (assert) => {
+        const out = DOMPurify.sanitize(
+          '<form id="f1"><input name="removeChild" form="f2">text<!--c--></form><form id="f2"></form>',
+          { SANITIZE_DOM: false }
+        );
+        assert.notOk(/<!--/.test(out), `comment must be removed - got: ${out}`);
+      }
+    );
+
+    /*
+     * FORCE_BODY removed "the first child of the walk root". Under
+     * WHOLE_DOCUMENT that is <head>, and for a body node passed in it is the
+     * caller's own first child.
+     */
+    QUnit.test('FORCE_BODY with WHOLE_DOCUMENT keeps <head>', (assert) => {
+      const out = DOMPurify.sanitize('<b>x</b>', {
+        WHOLE_DOCUMENT: true,
+        FORCE_BODY: true,
+      });
+      assert.equal(out, '<html><head></head><body><b>x</b></body></html>');
+      assert.equal(DOMPurify.removed.length, 1, 'only the marker was removed');
+    });
+
+    QUnit.test(
+      'FORCE_BODY keeps the first child of a body node passed in',
+      (assert) => {
+        const body = document.createElement('body');
+        body.innerHTML = '<p>first</p><p>second</p>';
+        assert.equal(
+          DOMPurify.sanitize(body, { FORCE_BODY: true }),
+          '<p>first</p><p>second</p>'
+        );
+      }
+    );
+
+    /*
+     * Empty input was parsed as "<!-->", which came back as "<!---->" once
+     * comments were allowed and FORCE_BODY put it into the body, and threw
+     * under a non-HTML NAMESPACE with FORCE_BODY.
+     */
+    QUnit.test('empty input yields empty output in every mode', (assert) => {
+      assert.equal(
+        DOMPurify.sanitize('', { ADD_TAGS: ['#comment'], FORCE_BODY: true }),
+        ''
+      );
+      assert.equal(
+        DOMPurify.sanitize(null, { ADD_TAGS: ['#comment'], FORCE_BODY: true }),
+        ''
+      );
+      assert.equal(
+        DOMPurify.sanitize('', {
+          NAMESPACE: 'http://www.w3.org/2000/svg',
+          FORCE_BODY: true,
+        }),
+        ''
+      );
+      assert.equal(
+        DOMPurify.sanitize('', { RETURN_DOM: true }).childNodes.length,
+        0
+      );
+    });
+
+    /*
+     * addToSet lowercased the caller's array in place. A FORBID_TAGS array
+     * shared between an HTML call and a case-sensitive XHTML call stopped
+     * forbidding the tag in the second one.
+     */
+    QUnit.test('config arrays are not modified by sanitize()', (assert) => {
+      const forbid = ['feBlend'];
+      const sparse = ['b', , 'i']; // eslint-disable-line no-sparse-arrays
+      DOMPurify.sanitize('<b>x</b>', {
+        FORBID_TAGS: forbid,
+        ALLOWED_TAGS: sparse,
+      });
+      assert.deepEqual(forbid, ['feBlend']);
+      assert.notOk(1 in sparse, 'holes stay holes');
+
+      const out = DOMPurify.sanitize(
+        '<svg xmlns="http://www.w3.org/2000/svg"><filter><feBlend/></filter></svg>',
+        {
+          ADD_TAGS: ['feBlend'],
+          FORBID_TAGS: forbid,
+          PARSER_MEDIA_TYPE: 'application/xhtml+xml',
+        }
+      );
+      assert.notOk(
+        /feBlend/.test(out),
+        `feBlend stays forbidden - got: ${out}`
+      );
+    });
+
+    /*
+     * document.currentScript can be shadowed by a named element. Only a real
+     * script element may supply the Trusted Types policy name suffix.
+     */
+    QUnit.test(
+      'a clobbered document.currentScript does not steer the policy name',
+      (assert) => {
+        const img = document.createElement('img');
+        img.setAttribute('name', 'currentScript');
+        img.setAttribute('data-tt-policy-suffix', 'attacker');
+        document.body.appendChild(img);
+
+        const tt = window.trustedTypes;
+        if (
+          document.currentScript !== img ||
+          !tt ||
+          typeof tt.createPolicy !== 'function'
+        ) {
+          // No named access on document, or no Trusted Types, in this engine
+          img.remove();
+          assert.expect(0);
+          return;
+        }
+
+        const names = [];
+        const original = tt.createPolicy;
+        tt.createPolicy = (name, rules) => {
+          names.push(name);
+          return rules;
+        };
+        try {
+          DOMPurify(window).sanitize('<b>x</b>');
+        } finally {
+          tt.createPolicy = original;
+          img.remove();
+        }
+
+        assert.deepEqual(names, ['dompurify']);
+      }
+    );
+
+    /*
+     * ADD_TAGS / ADD_ATTR predicates extend the allowlists, so they are only
+     * asked about names the allowlists do not already settle.
+     */
+    QUnit.test(
+      'ADD_TAGS and ADD_ATTR predicates only see names not already allowed',
+      (assert) => {
+        const seen = [];
+        DOMPurify.sanitize(
+          '<b title="t" data-x="1" aria-label="l" foo="1">x</b><x-y>z</x-y>',
+          {
+            ADD_TAGS: (tag) => {
+              seen.push(tag);
+              return false;
+            },
+            ADD_ATTR: (attr) => {
+              seen.push('@' + attr);
+              return false;
+            },
+          }
+        );
+        assert.deepEqual(seen.sort(), ['@foo', 'x-y']);
       }
     );
   };
