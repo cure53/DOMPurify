@@ -8,6 +8,8 @@ interface Config {
    * Extend the existing array of allowed attributes.
    * Can be an array of attribute names, or a function that receives
    * the attribute name and tag name to determine if the attribute is allowed.
+   * The function is only called for names the allow-list, `data-*` and
+   * `aria-*` rules do not already allow.
    */
   ADD_ATTR?: string[] | ((attributeName: string, tagName: string) => boolean) | undefined;
   /**
@@ -18,6 +20,7 @@ interface Config {
    * Extend the existing array of allowed tags.
    * Can be an array of tag names, or a function that receives
    * the tag name to determine if the tag is allowed.
+   * The function is only called for names not already allowed.
    */
   ADD_TAGS?: string[] | ((tagName: string) => boolean) | undefined;
   /**
@@ -175,6 +178,9 @@ interface Config {
   SANITIZE_NAMED_PROPS?: boolean | undefined;
   /**
    * Supplied policy must define `createHTML` and `createScriptURL`.
+   * It stays active for later calls that pass none, until another policy
+   * is supplied, `null` is passed or `clearConfig()` is called. `null` opts
+   * out of Trusted Types for the call and creates no internal policy.
    */
   TRUSTED_TYPES_POLICY?: TrustedTypePolicy | null | undefined;
   /**
