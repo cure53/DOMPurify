@@ -955,6 +955,7 @@
 	const ERB_EXPR = seal(/<%[\w\W]*|^[\w\W]*%>/g);
 	const TMPLIT_EXPR = seal(/\${[\w\W]*/g);
 	const TMPL_MARKER = seal(/{{|}}|\${|<%|%>/);
+	const TMPL_MARKER_TRAILING = seal(/[{}%$<]+$/g);
 	const NON_WHITESPACE = seal(/[^\t\n\f\r ]/);
 	const NUL = seal(/\u0000/g);
 	const DATA_ATTR = seal(/^data-[\-\w.\u00B7-\uFFFF]+$/);
@@ -1389,6 +1390,7 @@
 		const removeChild = lookupGetter(ElementPrototype, "removeChild");
 		const removeAttributeNode = lookupGetter(ElementPrototype, "removeAttributeNode");
 		const getNextSibling = lookupGetter(ElementPrototype, "nextSibling");
+		const closest = lookupGetter(ElementPrototype, "closest");
 		const getChildNodes = lookupGetter(ElementPrototype, "childNodes");
 		const getParentNode = lookupGetter(ElementPrototype, "parentNode");
 		const getShadowRoot = lookupGetter(ElementPrototype, "shadowRoot");
@@ -1978,6 +1980,7 @@
 			});
 		};
 		const TABLE_STRUCTURE = "table,tbody,thead,tfoot,tr,colgroup";
+		const TABLE_REORDERING_PARTS = "caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr";
 		const TABLE_CONTENT = addToSet({}, [
 			"caption",
 			"colgroup",
@@ -2019,6 +2022,41 @@
 			});
 		};
 		/**
+		* Whether a table part sits inside a cell or caption with no table between,
+		* a shape the parser repairs by closing the cell or caption and moving the
+		* text that follows.
+		*
+		* @param root The root whose table nesting should be checked.
+		* @return true if the parser would reorder table content on a reparse
+		*/
+		const _tablePartReorders = function _tablePartReorders(root) {
+			var _root$querySelectorAl2;
+			if (PARSER_MEDIA_TYPE === "application/xhtml+xml") return false;
+			const parts = (_root$querySelectorAl2 = root.querySelectorAll) === null || _root$querySelectorAl2 === void 0 ? void 0 : _root$querySelectorAl2.call(root, TABLE_REORDERING_PARTS);
+			if (!parts || parts.length === 0) return false;
+			let reorders = false;
+			arrayForEach(parts, (part) => {
+				if (reorders) return;
+				const parent = getParentNode(part);
+				const nearest = parent && _readNodeType(parent) === NODE_TYPE.element ? closest(parent, "table,caption,td,th") : null;
+				if (nearest && stringToLowerCase(_readNodeName(nearest)) !== "table") reorders = true;
+			});
+			return reorders;
+		};
+		const MARKER_TAIL_CHARS = "{}%$<";
+		const MARKER_HEAD_CHARS = "{}%>";
+		/**
+		* Whether any two text nodes could complete a marker if reordering brought
+		* them together.
+		*
+		* @param trailing characters ending text nodes
+		* @param leading characters starting text nodes
+		* @return true if a marker pair is possible
+		*/
+		const _mayFormMarker = function _mayFormMarker(trailing, leading) {
+			return stringIndexOf(trailing, "{") !== -1 && stringIndexOf(leading, "{") !== -1 || stringIndexOf(trailing, "}") !== -1 && stringIndexOf(leading, "}") !== -1 || stringIndexOf(trailing, "$") !== -1 && stringIndexOf(leading, "{") !== -1 || stringIndexOf(trailing, "<") !== -1 && stringIndexOf(leading, "%") !== -1 || stringIndexOf(trailing, "%") !== -1 && stringIndexOf(leading, ">") !== -1;
+		};
+		/**
 		* Normalizes `node` and strips template expressions from its own character
 		* data. Template contents and shadow roots are not entered, their own
 		* _sanitizeShadowDOM call scrubs them.
@@ -2030,6 +2068,9 @@
 			node.normalize();
 			const walker = _createNodeIterator(node, true);
 			let previousText = null;
+			const trailingHalfNodes = [];
+			let trailingChars = "";
+			let leadingChars = "";
 			let currentNode = walker.nextNode();
 			while (currentNode) {
 				let data = currentNode.data;
@@ -2042,6 +2083,13 @@
 					currentNode.data = data;
 				}
 				if (data && _readNodeType(currentNode) === NODE_TYPE.text) {
+					const first = data[0];
+					const last = data.slice(-1);
+					if (stringIndexOf(MARKER_TAIL_CHARS, last) !== -1) {
+						trailingChars += last;
+						arrayPush(trailingHalfNodes, currentNode);
+					}
+					if (stringIndexOf(MARKER_HEAD_CHARS, first) !== -1) leadingChars += first;
 					if (previousText) {
 						const tail = previousText.data;
 						const boundary = tail[tail.length - 1] + data[0];
@@ -2051,6 +2099,9 @@
 				}
 				currentNode = walker.nextNode();
 			}
+			if (_mayFormMarker(trailingChars, leadingChars) && _tablePartReorders(node)) arrayForEach(trailingHalfNodes, (textNode) => {
+				textNode.data = stringReplace(textNode.data, TMPL_MARKER_TRAILING, "");
+			});
 		};
 		/**
 		* Detects DOM clobbering on a form, the only element whose named children
