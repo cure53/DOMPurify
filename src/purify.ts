@@ -2524,6 +2524,37 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     }
   };
 
+  /**
+   * The engine copies the selected <option> into <selectedcontent>, and
+   * copies it again whenever the walk changes the selection, e.g. by removing
+   * a wrapper around the option. A copy made after the walk passed
+   * <selectedcontent> holds whatever the option held at that moment, so
+   * every surviving copy gets a pass of its own once the walk is done.
+   * Nothing to do unless a configuration allows the element; IN_PLACE has
+   * its own handling, see in-place.ts.
+   *
+   * @param root the walk root or a template's content
+   */
+  const _sanitizeMirrorCopies = function (root: any): void {
+    if (!ALLOWED_TAGS.selectedcontent && !extraTagCheck) {
+      return;
+    }
+
+    const mirrors = root.querySelectorAll?.('selectedcontent');
+    if (!mirrors || mirrors.length === 0) {
+      return;
+    }
+
+    arrayForEach(arraySlice(mirrors), (mirror: Element) => {
+      const iterator = _createNodeIterator(mirror);
+      /* The first node is the mirror itself, which the walk has handled */
+      let node = iterator.nextNode();
+      while ((node = iterator.nextNode())) {
+        _sanitizeNode(node, mirror);
+      }
+    });
+  };
+
   const _isSanitizedShadowRoot = function (shadowRoot: unknown): boolean {
     return (
       SANITIZED_SHADOW_ROOTS !== null &&
@@ -2563,6 +2594,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
         }
       }
     }
+
+    _sanitizeMirrorCopies(fragment);
 
     /* An expression can form across text nodes once a separating element is
        removed, so scrub the fragment as a whole. Own data only: nested
@@ -2797,6 +2830,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
       if (inPlace) {
         inPlaceTree.sanitizeUnvisitedNodes(dirty as Node, inPlaceNodes);
+      } else {
+        _sanitizeMirrorCopies(body);
       }
     } catch (error) {
       if (inPlace) {
