@@ -5,6 +5,8 @@ export const ERB_EXPR = seal(/<%[\w\W]*|^[\w\W]*%>/g);
 export const TMPLIT_EXPR = seal(/\${[\w\W]*/g);
 // Any marker the three expressions above react to
 export const TMPL_MARKER = seal(/{{|}}|\${|<%|%>/);
+// Trailing characters that can begin a marker across a text-node boundary
+export const TMPL_MARKER_TRAILING = seal(/[{}%$<]+$/g);
 export const NON_WHITESPACE = seal(/[^\t\n\f\r ]/);
 export const NUL = seal(/\u0000/g); // eslint-disable-line no-control-regex
 export const DATA_ATTR = seal(/^data-[\-\w.\u00B7-\uFFFF]+$/); // eslint-disable-line no-useless-escape

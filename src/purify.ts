@@ -3,11 +3,12 @@ import type { DOMPurify, HooksMap, HookFunction, WindowLike } from './types';
 import * as TAGS from './tags.js';
 import * as ATTRS from './attrs.js';
 import * as EXPRESSIONS from './regexp.js';
+import { createInPlaceSanitizer } from './in-place.js';
 import {
+  NODE_TYPE,
   addToSet,
   clone,
   cloneSet,
-  entries,
   freeze,
   seal,
   arrayForEach,
@@ -24,12 +25,8 @@ import {
   stringIndexOf,
   stringTrim,
   regExpTest,
-  mapCreate,
-  mapGet,
-  mapSet,
   setAdd,
   setCreate,
-  setDelete,
   setHas,
   isRegex,
   typeErrorCreate,
@@ -58,16 +55,6 @@ export type {
 } from './types';
 
 declare const VERSION: string;
-
-// https://developer.mozilla.org/en-US/docs/Web/API/Node/nodeType
-const NODE_TYPE = {
-  element: 1,
-  text: 3,
-  processingInstruction: 7,
-  comment: 8,
-  document: 9,
-  documentFragment: 11,
-};
 
 /* HTML elements whose text children are serialized unescaped. A node built
    via the DOM API or an XML parse can hold an element child, or text with
@@ -252,8 +239,6 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   let { document } = window;
 
   const originalDocument = document;
-  const currentScript: HTMLScriptElement =
-    originalDocument.currentScript as HTMLScriptElement;
   const {
     HTMLTemplateElement,
     Node,
@@ -266,7 +251,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
   const ElementPrototype = Element.prototype;
 
-  const remove = lookupGetter(ElementPrototype, 'remove');
+  // Node.prototype.removeChild: works for every node type and cannot be
+  // shadowed by a form child named "removeChild"
   const removeChild = lookupGetter(ElementPrototype, 'removeChild');
   // Cached, as a form child named "removeAttributeNode" shadows the method
   const removeAttributeNode = lookupGetter(
@@ -274,6 +260,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     'removeAttributeNode'
   );
   const getNextSibling = lookupGetter(ElementPrototype, 'nextSibling');
+  const closest = lookupGetter(ElementPrototype, 'closest');
   const getChildNodes = lookupGetter(ElementPrototype, 'childNodes');
   const getParentNode = lookupGetter(ElementPrototype, 'parentNode');
   const getShadowRoot = lookupGetter(ElementPrototype, 'shadowRoot');
@@ -298,6 +285,17 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   const _readNodeName = function (node: Node): string {
     return getNodeName ? getNodeName(node) : (node as any).nodeName;
   };
+
+  /* The script that loaded DOMPurify, read for its policy name suffix. A
+     named element (<img name=currentScript>) shadows document.currentScript,
+     so anything that is not a script element is ignored. */
+  const hostScript: unknown = originalDocument.currentScript;
+  const currentScript: HTMLScriptElement | null =
+    hostScript &&
+    getNodeName &&
+    stringToLowerCase(getNodeName(hostScript as Node)) === 'script'
+      ? (hostScript as HTMLScriptElement)
+      : null;
 
   /* Element namespace through the cached Element.prototype getter, so a live
      node's own-property override (Object.defineProperty) cannot steer
@@ -355,15 +353,27 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     }
   };
 
-  const _createTrustedHTML = function (html: string): string {
+  /* Runs a policy callback under the re-entrancy guard */
+  const _callTrustedTypesPolicy = function (
+    method: 'createHTML' | 'createScriptURL',
+    value: string
+  ): string {
     _assertNotInTrustedTypesPolicy();
 
     IN_TRUSTED_TYPES_POLICY++;
     try {
-      return trustedTypesPolicy.createHTML(html);
+      return trustedTypesPolicy[method](value);
     } finally {
       IN_TRUSTED_TYPES_POLICY--;
     }
+  };
+
+  const _createTrustedHTML = function (html: string): string {
+    return _callTrustedTypesPolicy('createHTML', html);
+  };
+
+  const _createTrustedScriptURL = function (scriptUrl: string): string {
+    return _callTrustedTypesPolicy('createScriptURL', scriptUrl);
   };
 
   /* Sign string output when a policy is active and the caller asked for it */
@@ -371,17 +381,6 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     return trustedTypesPolicy && RETURN_TRUSTED_TYPE
       ? _createTrustedHTML(html)
       : html;
-  };
-
-  const _createTrustedScriptURL = function (scriptUrl: string): string {
-    _assertNotInTrustedTypesPolicy();
-
-    IN_TRUSTED_TYPES_POLICY++;
-    try {
-      return trustedTypesPolicy.createScriptURL(scriptUrl);
-    } finally {
-      IN_TRUSTED_TYPES_POLICY--;
-    }
   };
 
   // Resolve the default policy once; neither success nor failure is retried
@@ -411,10 +410,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
    * Expose whether this browser supports running the full DOMPurify.
    */
   DOMPurify.isSupported =
-    typeof entries === 'function' &&
-    typeof getParentNode === 'function' &&
-    implementation &&
-    implementation.createHTMLDocument !== undefined;
+    Boolean(implementation) &&
+    typeof implementation.createDocument === 'function';
 
   const {
     MUSTACHE_EXPR,
@@ -467,23 +464,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   /* Explicitly forbidden attributes (overrides ALLOWED_ATTR/ADD_ATTR) */
   let FORBID_ATTR = null;
 
-  /* Config object to store ADD_TAGS/ADD_ATTR functions (when used as functions) */
-  const EXTRA_ELEMENT_HANDLING = Object.seal(
-    create(null, {
-      tagCheck: {
-        writable: true,
-        configurable: false,
-        enumerable: true,
-        value: null,
-      },
-      attributeCheck: {
-        writable: true,
-        configurable: false,
-        enumerable: true,
-        value: null,
-      },
-    })
-  );
+  /* ADD_TAGS / ADD_ATTR when given as predicate functions, else null */
+  let extraTagCheck: ((tagName: string) => boolean) | null = null;
+  let extraAttrCheck:
+    ((attributeName: string, tagName: string) => boolean) | null = null;
 
   /* Decide if ARIA attributes are okay */
   let ALLOW_ARIA_ATTR = true;
@@ -565,13 +549,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
    * of importing it into a new Document and returning a sanitized copy */
   let IN_PLACE = false;
 
-  /* IN_PLACE: nodes processed during the current call */
-  let IN_PLACE_VISITED: Set<unknown> | null = null;
-
-  /* Nodes the in-place walk saw leave the tree, with how often each one came
-     back. A hook or custom element that keeps putting a removed node back
-     would otherwise keep the walk running. */
-  let IN_PLACE_RETURNS: Map<unknown, number> | null = null;
+  /* Shadow roots sanitized during the current call. Nested roots are reached
+     both from the walk for attached roots and from the root that hosts them;
+     without this, each level of nesting doubles the work. */
+  let SANITIZED_SHADOW_ROOTS: Set<unknown> | null = null;
 
   /* Allow usage of profiles like html, svg and mathMl */
   let USE_PROFILES: UseProfilesConfig | false = false;
@@ -646,7 +627,6 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
   /* Document namespace */
   let NAMESPACE = HTML_NAMESPACE;
-  let IS_EMPTY_INPUT = false;
 
   /* Allowed XHTML+XML namespaces */
   let ALLOWED_NAMESPACES = null;
@@ -901,13 +881,13 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
     /* Always reset function-based ADD_TAGS / ADD_ATTR checks to prevent
      * leaking across calls when switching from function to array config */
-    EXTRA_ELEMENT_HANDLING.tagCheck = null;
-    EXTRA_ELEMENT_HANDLING.attributeCheck = null;
+    extraTagCheck = null;
+    extraAttrCheck = null;
 
     /* Merge configuration parameters */
     if (objectHasOwnProperty(cfg, 'ADD_TAGS')) {
       if (typeof cfg.ADD_TAGS === 'function') {
-        EXTRA_ELEMENT_HANDLING.tagCheck = cfg.ADD_TAGS;
+        extraTagCheck = cfg.ADD_TAGS;
       } else if (arrayIsArray(cfg.ADD_TAGS)) {
         if (ALLOWED_TAGS === DEFAULT_ALLOWED_TAGS) {
           ALLOWED_TAGS = cloneSet(ALLOWED_TAGS);
@@ -919,7 +899,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
     if (objectHasOwnProperty(cfg, 'ADD_ATTR')) {
       if (typeof cfg.ADD_ATTR === 'function') {
-        EXTRA_ELEMENT_HANDLING.attributeCheck = cfg.ADD_ATTR;
+        extraAttrCheck = cfg.ADD_ATTR;
       } else if (arrayIsArray(cfg.ADD_ATTR)) {
         if (ALLOWED_ATTR === DEFAULT_ALLOWED_ATTR) {
           ALLOWED_ATTR = cloneSet(ALLOWED_ATTR);
@@ -956,9 +936,11 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       delete FORBID_TAGS.tbody;
     }
 
-    // The active Trusted Types policy is re-derived on every parse, so a
-    // caller-supplied policy cannot outlive its configuration and sign later
-    // output. See GHSA-vxr8-fq34-vvx9.
+    // The active Trusted Types policy is resolved on every parse. A
+    // caller-supplied policy replaces the active one and stays active for
+    // later calls that pass none, until another one is supplied, null opts
+    // out, or clearConfig() restores the instance's own. See
+    // GHSA-vxr8-fq34-vvx9.
     if (cfg.TRUSTED_TYPES_POLICY) {
       if (typeof cfg.TRUSTED_TYPES_POLICY.createHTML !== 'function') {
         throw typeErrorCreate(
@@ -1180,25 +1162,20 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
    */
   const _forceRemove = function (node: Node): void {
     arrayPush(DOMPurify.removed, { element: node });
-    _unmarkVisited(node);
+    inPlaceTree.unmarkVisited(node);
 
-    try {
-      // eslint-disable-next-line unicorn/prefer-dom-node-remove
-      getParentNode(node).removeChild(node);
-    } catch (_) {
-      /* Only a parentless node gets here, e.g. a detached in-place root.
-         remove() is a no-op on it, so the node would be handed back intact.
-         Fail closed by throwing rather than neutralizing it through its own,
-         clobberable methods (GHSA-r47g-fvhr-h676). */
-      remove(node);
-
-      if (!getParentNode(node)) {
-        throw typeErrorCreate(
-          'a node selected for removal could not be detached from its tree ' +
-            'and cannot be safely returned; refusing to sanitize in place'
-        );
-      }
+    const parentNode = node ? getParentNode(node) : null;
+    if (!parentNode) {
+      /* A parentless node, e.g. a detached in-place root, would be handed
+         back intact. Fail closed by throwing rather than neutralizing it
+         through its own, clobberable methods (GHSA-r47g-fvhr-h676). */
+      throw typeErrorCreate(
+        'a node selected for removal could not be detached from its tree ' +
+          'and cannot be safely returned; refusing to sanitize in place'
+      );
     }
+
+    removeChild(parentNode, node);
   };
 
   /**
@@ -1222,34 +1199,6 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       try {
         element.removeAttribute(name);
       } catch (_) {}
-    }
-  };
-
-  /**
-   * Fail-closed teardown of an in-place root: strip every disallowed attribute
-   * in the subtree first, so nothing armed is left behind, then remove all
-   * children and the root's own attributes.
-   *
-   * @param root the in-place root to empty
-   */
-  const _neutralizeRoot = function (root: Node): void {
-    _neutralizeSubtree(root);
-
-    const childNodes = getChildNodes(root);
-    if (childNodes) {
-      arrayForEach(arraySlice(childNodes), (child: Node) => {
-        try {
-          // Not remove(): that one is Element-only and skips text and comments
-          removeChild(root, child);
-        } catch (_) {
-          /* Best effort */
-        }
-      });
-    }
-
-    // Only elements have attributes; the root may be a rejected fragment
-    if (_readNodeType(root) === NODE_TYPE.element) {
-      _stripAttributes(root as Element, false);
     }
   };
 
@@ -1303,342 +1252,6 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
-   * Removes an element's attributes without book-keeping. Used to neutralize
-   * nodes discarded from an in-place tree.
-   *
-   * @param element the element to strip
-   * @param keepAllowed whether attributes on the allowlist stay
-   */
-  const _stripAttributes = function (
-    element: Element,
-    keepAllowed: boolean
-  ): void {
-    const attributes = getAttributes(element);
-    if (!attributes) {
-      return;
-    }
-
-    for (let i = attributes.length - 1; i >= 0; --i) {
-      const attribute = attributes[i];
-      const name = attribute && attribute.name;
-      if (
-        typeof name === 'string' &&
-        !(keepAllowed && ALLOWED_ATTR[transformCaseFunc(name)])
-      ) {
-        _stripAttributeNode(element, attribute, name);
-      }
-    }
-  };
-
-  /**
-   * Iterative depth-first walk, so deep trees cannot overflow the call stack,
-   * reading through the cached getters, so clobbering cannot hide children.
-   * When `visit` returns false, the node's children are skipped. With
-   * `intoShadow`, open shadow roots are walked after their host's children.
-   *
-   * @param root where to start
-   * @param visit called for every node
-   * @param intoShadow whether to enter open shadow roots
-   */
-  const _walkTree = function (
-    root: Node,
-    visit: (node: Node) => boolean | void,
-    intoShadow = false
-  ): void {
-    const stack: Node[] = [root];
-
-    while (stack.length > 0) {
-      const node = stack.pop();
-      if (visit(node) === false) {
-        continue;
-      }
-
-      if (intoShadow && _readNodeType(node) === NODE_TYPE.element) {
-        const shadowRoot = getShadowRoot(node);
-        if (_isDocumentFragment(shadowRoot)) {
-          stack.push(shadowRoot);
-        }
-      }
-
-      const childNodes = getChildNodes(node);
-      if (childNodes) {
-        for (let i = childNodes.length - 1; i >= 0; --i) {
-          stack.push(childNodes[i]);
-        }
-      }
-    }
-  };
-
-  /**
-   * Strips disallowed attributes from every element of a discarded subtree,
-   * so a handler that is already queued (a loading image) cannot fire.
-   *
-   * @param root the root of a removed subtree
-   */
-  const _neutralizeSubtree = function (root: Node): void {
-    _walkTree(root, (node) => {
-      if (_readNodeType(node) === NODE_TYPE.element) {
-        _stripAttributes(node as Element, true);
-      }
-    });
-  };
-
-  /**
-   * All nodes under `root`, root first, including open shadow roots. Template
-   * content is not entered, it is inert.
-   *
-   * @param root the in-place root
-   * @return the nodes
-   */
-  const _collectLiveNodes = function (root: Node): Node[] {
-    const nodes: Node[] = [];
-    _walkTree(
-      root,
-      (node) => {
-        nodes.push(node);
-      },
-      true
-    );
-    return nodes;
-  };
-
-  /**
-   * Watches every <selectedcontent> under the in-place root. The engine
-   * re-mirrors the selected <option> into it whenever the walk changes the
-   * selection, and drops the previous copy armed and otherwise out of reach.
-   *
-   * @param before the root's nodes, collected before the walk
-   * @return the observer, or null if there is nothing to watch
-   */
-  const _observeMirrorTargets = function (
-    before: Node[]
-  ): MutationObserver | null {
-    let observer: MutationObserver | null = null;
-    if (!MutationObserver) {
-      return observer;
-    }
-
-    arrayForEach(before, (node: Node) => {
-      if (
-        _readNodeType(node) === NODE_TYPE.element &&
-        transformCaseFunc(_readNodeName(node)) === 'selectedcontent'
-      ) {
-        observer = observer || new MutationObserver(() => undefined);
-        observer.observe(node, { childList: true });
-      }
-    });
-
-    return observer;
-  };
-
-  /**
-   * Neutralizes every mirror copy that entered or left a watched
-   * <selectedcontent>, wherever it is now.
-   *
-   * @param observer the observer from _observeMirrorTargets
-   */
-  const _neutralizeMirrorCopies = function (observer: MutationObserver): void {
-    arrayForEach(observer.takeRecords(), (record: MutationRecord) => {
-      arrayForEach(record.addedNodes, _neutralizeSubtree);
-      arrayForEach(record.removedNodes, _neutralizeSubtree);
-    });
-    observer.disconnect();
-  };
-
-  /**
-   * Strips disallowed attributes from every element that was under the
-   * in-place root when the call started and no longer is, whatever removed
-   * or moved it.
-   *
-   * @param root the in-place root
-   * @param before the root's nodes, collected before the walk
-   */
-  const _neutralizeEscapedElements = function (
-    root: Node,
-    before: Node[]
-  ): void {
-    const reachable = setCreate();
-    arrayForEach(_collectLiveNodes(root), (node: Node) => {
-      if (_readNodeType(node) === NODE_TYPE.element) {
-        setAdd(reachable, node);
-      }
-    });
-    arrayForEach(before, (node: Node) => {
-      if (
-        _readNodeType(node) === NODE_TYPE.element &&
-        !setHas(reachable, node)
-      ) {
-        _stripAttributes(node as Element, true);
-      }
-    });
-  };
-
-  /**
-   * Neutralizes everything that left the in-place tree during the call: what
-   * DOMPurify removed, and what hooks or custom elements removed or moved out.
-   *
-   * @param root the in-place root
-   * @param before the root's nodes, collected before the walk
-   * @return true if the root itself was removed
-   */
-  const _neutralizeDiscarded = function (root: Node, before: Node[]): boolean {
-    let rootRemoved = false;
-    arrayForEach(DOMPurify.removed, (entry) => {
-      if (entry.element) {
-        rootRemoved = rootRemoved || entry.element === root;
-        _neutralizeSubtree(entry.element as Node);
-      }
-    });
-    _neutralizeEscapedElements(root, before);
-    return rootRemoved;
-  };
-
-  /**
-   * Fail-closed teardown of an in-place tree that cannot be returned: empties
-   * the root and neutralizes everything that was under it, open shadow roots
-   * included.
-   *
-   * @param root the in-place root
-   * @param before the root's nodes, collected before the walk
-   */
-  const _failClosed = function (root: Node, before: Node[]): void {
-    _neutralizeRoot(root);
-    _neutralizeDiscarded(root, before);
-  };
-
-  const MAX_UNVISITED_ROUNDS = 8;
-
-  /**
-   * The walk only moves forward, so a node moved to a position it already
-   * passed is never visited. Give every original node that is still in the
-   * tree but unvisited the normal treatment, hooks included. Nodes created
-   * during the call are left alone. Fails closed if the tree keeps changing.
-   *
-   * @param root the in-place root
-   * @param before the root's nodes, collected before the walk
-   */
-  const _sanitizeUnvisitedNodes = function (root: Node, before: Node[]): void {
-    const visited = IN_PLACE_VISITED;
-    /* Built lazily: usually every live node was visited */
-    let original: Set<unknown> | null = null;
-    const getOriginal = (): Set<unknown> => {
-      if (!original) {
-        original = setCreate();
-        arrayForEach(before, (beforeNode: Node) => {
-          setAdd(original, beforeNode);
-        });
-      }
-
-      return original;
-    };
-
-    for (let round = 0; ; round++) {
-      const live = _collectLiveNodes(root);
-      const containers: Node[] = [root];
-      let pending = false;
-
-      arrayForEach(live, (node: Node) => {
-        if (_readNodeType(node) === NODE_TYPE.documentFragment) {
-          /* An open shadow root under the root */
-          arrayPush(containers, node);
-        } else if (!pending && !setHas(visited, node)) {
-          pending = setHas(getOriginal(), node);
-        }
-      });
-
-      if (!pending) {
-        return;
-      }
-
-      if (round >= MAX_UNVISITED_ROUNDS) {
-        throw typeErrorCreate(
-          'the tree kept changing during in-place sanitization; ' +
-            'refusing to return it'
-        );
-      }
-
-      arrayForEach(containers, (container: Node, index: number) => {
-        _sanitizeUnvisitedIn(container, index > 0, root, getOriginal());
-      });
-    }
-  };
-
-  /**
-   * One _sanitizeUnvisitedNodes pass over the root or an open shadow root.
-   *
-   * @param container the root or an open shadow root
-   * @param inShadow whether container is a shadow root
-   * @param root the in-place root
-   * @param original the root's nodes collected before the walk, as a set
-   */
-  const _sanitizeUnvisitedIn = function (
-    container: Node,
-    inShadow: boolean,
-    root: Node,
-    original: Set<unknown>
-  ): void {
-    const iterator = _createNodeIterator(container);
-    let node: Node | null;
-    while ((node = iterator.nextNode())) {
-      if (!setHas(original, node) || setHas(IN_PLACE_VISITED, node)) {
-        continue;
-      }
-
-      if (inShadow) {
-        _executeHooks(hooks.uponSanitizeShadowNode, node, null);
-      }
-
-      _sanitizeNode(node, root);
-    }
-  };
-
-  /**
-   * Records that _sanitizeElements processed `node`. No-op outside IN_PLACE.
-   * Fails closed when a node that left the tree comes back too often.
-   *
-   * @param node the node being processed
-   */
-  const _markVisited = function (node: Node): void {
-    if (!IN_PLACE_VISITED) {
-      return;
-    }
-
-    setAdd(IN_PLACE_VISITED, node);
-
-    const returns = mapGet(IN_PLACE_RETURNS, node);
-    if (returns === undefined) {
-      return;
-    }
-
-    if (returns >= MAX_UNVISITED_ROUNDS) {
-      throw typeErrorCreate(
-        'the tree kept changing during in-place sanitization; ' +
-          'refusing to return it'
-      );
-    }
-
-    mapSet(IN_PLACE_RETURNS, node, returns + 1);
-  };
-
-  /**
-   * Forgets that `node` was processed: it was removed or detached. If a hook
-   * or custom element puts it back, _sanitizeUnvisitedNodes handles it again.
-   *
-   * @param node the node that left the tree
-   */
-  const _unmarkVisited = function (node: Node): void {
-    if (!IN_PLACE_VISITED) {
-      return;
-    }
-
-    setDelete(IN_PLACE_VISITED, node);
-
-    if (mapGet(IN_PLACE_RETURNS, node) === undefined) {
-      mapSet(IN_PLACE_RETURNS, node, 0);
-    }
-  };
-
-  /**
    * Patch-linkage attributes (declarative partial updates): `patchsrc`
    * always, `for` everywhere except on <label> and <output>. Gated on
    * SAFE_FOR_XML. Shared by the IN_PLACE pre-pass and _isValidAttribute.
@@ -1662,63 +1275,47 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     return lcName === 'for' && lcTag !== 'label' && lcTag !== 'output';
   };
 
+  /* The IN_PLACE machinery lives in its own module. It reads this
+     instance's per-call state through the callbacks, and reaches the walk
+     through the last three. */
+  const inPlaceTree = createInPlaceSanitizer({
+    getAttributes,
+    getChildNodes,
+    getParentNode,
+    getShadowRoot,
+    removeChild,
+    MutationObserver,
+    readNodeType: _readNodeType,
+    readNodeName: _readNodeName,
+    isDocumentFragment: (value) => _isDocumentFragment(value),
+    stripAttributeNode: _stripAttributeNode,
+    isPatchLinkageAttribute: _isPatchLinkageAttribute,
+    transformCase: (name) => transformCaseFunc(name),
+    isAllowedAttribute: (name) =>
+      Boolean(ALLOWED_ATTR[transformCaseFunc(name)]),
+    isSafeForXml: () => SAFE_FOR_XML,
+    getRemoved: () => DOMPurify.removed,
+    createNodeIterator: (root) => _createNodeIterator(root),
+    sanitizeNode(node, root) {
+      _sanitizeNode(node, root);
+    },
+    runShadowNodeHooks(node) {
+      _executeHooks(hooks.uponSanitizeShadowNode, node, null);
+    },
+  });
+
   /**
-   * IN_PLACE pre-pass: sever all patch linkage before the walk, so no patch
-   * can fire mid-walk into a part of the tree the walker already passed.
-   * Removes range markers (processing instructions, comments with markup)
-   * and strips linkage attributes. It cannot undo a patch that already fired.
+   * Takes the FORCE_BODY marker out again. Works on the real body: the walk
+   * root is <html> under WHOLE_DOCUMENT, and for DOM input the body may be
+   * replaced by the caller's own.
    *
-   * TODO: if the shipped feature can patch through `for` on <label>/<output>,
-   * drop that pair here too.
-   *
-   * @param root the in-place root to sweep
+   * @param body the body of the freshly parsed document
    */
-  const _neutralizePatchLinkage = function (root: Node): void {
-    if (!SAFE_FOR_XML) {
-      return;
+  const _removeForceBodyMarker = function (body: Node): void {
+    const marker = getChildNodes(body)[0];
+    if (marker && stringToLowerCase(_readNodeName(marker)) === 'remove') {
+      _forceRemove(marker);
     }
-
-    _walkTree(root, (node) => {
-      const nodeType = _readNodeType(node);
-
-      // Range markers: processing instructions, comments with markup
-      if (
-        nodeType === NODE_TYPE.processingInstruction ||
-        (nodeType === NODE_TYPE.comment &&
-          regExpTest(EXPRESSIONS.COMMENT_MARKUP_PROBE, (node as any).data))
-      ) {
-        try {
-          remove(node);
-        } catch (_) {
-          /* Best effort */
-        }
-
-        return false;
-      }
-
-      // Linkage attributes
-      if (nodeType === NODE_TYPE.element) {
-        const element = node as Element;
-        const lcTag = transformCaseFunc(_readNodeName(node));
-        try {
-          if (element.hasAttribute && element.hasAttribute('patchsrc')) {
-            element.removeAttribute('patchsrc');
-          }
-
-          if (
-            element.hasAttribute &&
-            element.hasAttribute('for') &&
-            _isPatchLinkageAttribute('for', lcTag)
-          ) {
-            element.removeAttribute('for');
-          }
-        } catch (_) {
-          /* Clobbered methods on a doomed node */
-        }
-      }
-
-      return true;
-    });
   };
 
   /**
@@ -1762,19 +1359,22 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       } catch (_) {}
     }
 
-    /* Use createHTMLDocument in case DOMParser is not available */
+    /* No DOMParser result, or a namespace it cannot parse into: build the
+       document ourselves */
     if (!doc || !doc.documentElement) {
       doc = implementation.createDocument(NAMESPACE, 'template', null);
       try {
-        doc.documentElement.innerHTML = IS_EMPTY_INPUT
-          ? emptyHTML
-          : dirtyPayload;
+        doc.documentElement.innerHTML = dirtyPayload;
       } catch (_) {
         // Syntax error if dirtyPayload is invalid xml
       }
     }
 
     const body = doc.body || doc.documentElement;
+
+    if (FORCE_BODY) {
+      _removeForceBodyMarker(body);
+    }
 
     if (dirty && leadingWhitespace) {
       body.insertBefore(
@@ -1863,6 +1463,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
   /* Elements that hold table structure, and what the parser lets them hold */
   const TABLE_STRUCTURE = 'table,tbody,thead,tfoot,tr,colgroup';
+  const TABLE_REORDERING_PARTS =
+    'caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,' +
+    'td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,' +
+    'th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr';
   const TABLE_CONTENT = addToSet({}, [
     'caption',
     'colgroup',
@@ -1928,6 +1532,71 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
+   * Whether a table part sits inside a cell or caption with no table between,
+   * a shape the parser repairs by closing the cell or caption and moving the
+   * text that follows.
+   *
+   * @param root The root whose table nesting should be checked.
+   * @return true if the parser would reorder table content on a reparse
+   */
+  const _tablePartReorders = function (root: Element): boolean {
+    if (PARSER_MEDIA_TYPE === 'application/xhtml+xml') {
+      return false;
+    }
+
+    const parts = root.querySelectorAll?.(TABLE_REORDERING_PARTS);
+    if (!parts || parts.length === 0) {
+      return false;
+    }
+
+    let reorders = false;
+    arrayForEach(parts, (part: Element) => {
+      if (reorders) {
+        return;
+      }
+
+      const parent = getParentNode(part);
+      const nearest =
+        parent && _readNodeType(parent) === NODE_TYPE.element
+          ? closest(parent, 'table,caption,td,th')
+          : null;
+
+      if (nearest && stringToLowerCase(_readNodeName(nearest)) !== 'table') {
+        reorders = true;
+      }
+    });
+
+    return reorders;
+  };
+
+  /* Characters that begin / end a template marker across a text boundary */
+  const MARKER_TAIL_CHARS = '{}%$<';
+  const MARKER_HEAD_CHARS = '{}%>';
+
+  /**
+   * Whether any two text nodes could complete a marker if reordering brought
+   * them together.
+   *
+   * @param trailing characters ending text nodes
+   * @param leading characters starting text nodes
+   * @return true if a marker pair is possible
+   */
+  const _mayFormMarker = function (trailing: string, leading: string): boolean {
+    return (
+      (stringIndexOf(trailing, '{') !== -1 &&
+        stringIndexOf(leading, '{') !== -1) ||
+      (stringIndexOf(trailing, '}') !== -1 &&
+        stringIndexOf(leading, '}') !== -1) ||
+      (stringIndexOf(trailing, '$') !== -1 &&
+        stringIndexOf(leading, '{') !== -1) ||
+      (stringIndexOf(trailing, '<') !== -1 &&
+        stringIndexOf(leading, '%') !== -1) ||
+      (stringIndexOf(trailing, '%') !== -1 &&
+        stringIndexOf(leading, '>') !== -1)
+    );
+  };
+
+  /**
    * Normalizes `node` and strips template expressions from its own character
    * data. Template contents and shadow roots are not entered, their own
    * _sanitizeShadowDOM call scrubs them.
@@ -1939,6 +1608,9 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     node.normalize();
     const walker = _createNodeIterator(node, true);
     let previousText: CharacterData | null = null;
+    const trailingHalfNodes: CharacterData[] = [];
+    let trailingChars = '';
+    let leadingChars = '';
 
     let currentNode = walker.nextNode() as CharacterData | null;
     while (currentNode) {
@@ -1958,6 +1630,18 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
          nested form. If their boundary completes a marker, scrub the previous
          text as if the next character belonged to it. */
       if (data && _readNodeType(currentNode) === NODE_TYPE.text) {
+        const first = data[0];
+        const last = data.slice(-1);
+
+        if (stringIndexOf(MARKER_TAIL_CHARS, last) !== -1) {
+          trailingChars += last;
+          arrayPush(trailingHalfNodes, currentNode);
+        }
+
+        if (stringIndexOf(MARKER_HEAD_CHARS, first) !== -1) {
+          leadingChars += first;
+        }
+
         if (previousText) {
           const tail = previousText.data;
           // eslint-disable-next-line unicorn/prefer-at
@@ -1971,6 +1655,22 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       }
 
       currentNode = walker.nextNode() as CharacterData | null;
+    }
+
+    /* In a tree the parser repairs by moving text on a reparse, a marker can
+       form between text nodes that were not adjacent here. Strip the trailing
+       marker half off every text node in that case. */
+    if (
+      _mayFormMarker(trailingChars, leadingChars) &&
+      _tablePartReorders(node)
+    ) {
+      arrayForEach(trailingHalfNodes, (textNode: CharacterData) => {
+        textNode.data = stringReplace(
+          textNode.data,
+          EXPRESSIONS.TMPL_MARKER_TRAILING,
+          ''
+        );
+      });
     }
   };
 
@@ -2279,10 +1979,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     }
 
     if (IN_PLACE) {
-      _neutralizeSubtree(currentNode);
+      inPlaceTree.neutralizeSubtree(currentNode);
     }
 
-    _unmarkVisited(currentNode);
+    inPlaceTree.unmarkVisited(currentNode);
 
     return true;
   };
@@ -2298,7 +1998,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
    */
   const _sanitizeElements = function (currentNode: any, root: Node): boolean {
     /* IN_PLACE: remember the node was processed (see _sanitizeUnvisitedNodes). */
-    _markVisited(currentNode);
+    inPlaceTree.markVisited(currentNode);
 
     /* Execute a hook if present */
     _executeHooks(hooks.beforeSanitizeElements, currentNode, null);
@@ -2353,11 +2053,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
        is removed there. */
     if (
       (FORBID_TAGS[tagName] ||
-        (!(
-          EXTRA_ELEMENT_HANDLING.tagCheck instanceof Function &&
-          EXTRA_ELEMENT_HANDLING.tagCheck(tagName)
-        ) &&
-          !ALLOWED_TAGS[tagName])) &&
+        (!ALLOWED_TAGS[tagName] &&
+          !(extraTagCheck && extraTagCheck(tagName)))) &&
       _sanitizeDisallowedNode(currentNode, tagName, root)
     ) {
       return true;
@@ -2438,11 +2135,6 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       return false;
     }
 
-    const nameIsPermitted =
-      ALLOWED_ATTR[lcName] ||
-      (EXTRA_ELEMENT_HANDLING.attributeCheck instanceof Function &&
-        EXTRA_ELEMENT_HANDLING.attributeCheck(lcName, lcTag));
-
     /* Allow valid data-* attributes: At least one character after "-"
         (https://html.spec.whatwg.org/multipage/dom.html#embedding-custom-non-visible-data-with-the-data-*-attributes)
         XML-compatible (https://html.spec.whatwg.org/multipage/infrastructure.html#xml-compatible and http://www.w3.org/TR/xml/#d0e804)
@@ -2455,6 +2147,9 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     if (ALLOW_ARIA_ATTR && regExpTest(ARIA_ATTR, lcName)) {
       return true;
     }
+
+    const nameIsPermitted =
+      ALLOWED_ATTR[lcName] || (extraAttrCheck && extraAttrCheck(lcName, lcTag));
 
     /* A name outside the allowlist is only acceptable on custom-element
        terms. The value checks below are skipped then, as custom elements
@@ -2830,11 +2525,53 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
+   * The engine copies the selected <option> into <selectedcontent>, and
+   * copies it again whenever the walk changes the selection, e.g. by removing
+   * a wrapper around the option. A copy made after the walk passed
+   * <selectedcontent> holds whatever the option held at that moment, so
+   * every surviving copy gets a pass of its own once the walk is done.
+   * Nothing to do unless a configuration allows the element; IN_PLACE has
+   * its own handling, see in-place.ts.
+   *
+   * @param root the walk root or a template's content
+   */
+  const _sanitizeMirrorCopies = function (root: any): void {
+    if (!ALLOWED_TAGS.selectedcontent && !extraTagCheck) {
+      return;
+    }
+
+    const mirrors = root.querySelectorAll?.('selectedcontent');
+    if (!mirrors || mirrors.length === 0) {
+      return;
+    }
+
+    arrayForEach(arraySlice(mirrors), (mirror: Element) => {
+      const iterator = _createNodeIterator(mirror);
+      /* The first node is the mirror itself, which the walk has handled */
+      let node = iterator.nextNode();
+      while ((node = iterator.nextNode())) {
+        _sanitizeNode(node, mirror);
+      }
+    });
+  };
+
+  const _isSanitizedShadowRoot = function (shadowRoot: unknown): boolean {
+    return (
+      SANITIZED_SHADOW_ROOTS !== null &&
+      setHas(SANITIZED_SHADOW_ROOTS, shadowRoot)
+    );
+  };
+
+  /**
    * _sanitizeShadowDOM
    *
    * @param fragment to iterate over recursively
    */
   const _sanitizeShadowDOM = function (fragment: DocumentFragment): void {
+    if (SANITIZED_SHADOW_ROOTS) {
+      setAdd(SANITIZED_SHADOW_ROOTS, fragment);
+    }
+
     let shadowNode = null;
     const shadowIterator = _createNodeIterator(fragment);
 
@@ -2851,12 +2588,14 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
          hosted inside this fragment explicitly */
       if (_readNodeType(shadowNode) === NODE_TYPE.element) {
         const innerSr = getShadowRoot(shadowNode);
-        if (_isDocumentFragment(innerSr)) {
+        if (_isDocumentFragment(innerSr) && !_isSanitizedShadowRoot(innerSr)) {
           _sanitizeAttachedShadowRoots(innerSr);
           _sanitizeShadowDOM(innerSr);
         }
       }
     }
+
+    _sanitizeMirrorCopies(fragment);
 
     /* An expression can form across text nodes once a separating element is
        removed, so scrub the fragment as a whole. Own data only: nested
@@ -2889,7 +2628,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       const item = stack.pop();
 
       if (item.shadow) {
-        _sanitizeShadowDOM(item.shadow);
+        if (!_isSanitizedShadowRoot(item.shadow)) {
+          _sanitizeShadowDOM(item.shadow);
+        }
+
         continue;
       }
 
@@ -2938,9 +2680,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     /* Make sure we have a string to sanitize.
       DO NOT return early, as this will return the wrong type if
       the user has requested a DOM object rather than a string */
-    IS_EMPTY_INPUT = !dirty;
-    if (IS_EMPTY_INPUT) {
-      dirty = '<!-->';
+    if (!dirty) {
+      dirty = '';
     }
 
     /* Stringify, in case dirty is an object */
@@ -2979,12 +2720,14 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     /* IN_PLACE: the caller's nodes before any hook or custom element can run,
        and the visit tracking of an outer call this one may be nested in */
     let inPlaceNodes: Node[] = [];
-    const outerVisited = IN_PLACE_VISITED;
-    const outerReturns = IN_PLACE_RETURNS;
+    const outerTracking = inPlaceTree.saveTracking();
+    /* Only DOM input can hold shadow roots, our own parser attaches none.
+       DOMPurify.sanitize() restores the outer call's set afterwards. */
+    SANITIZED_SHADOW_ROOTS = _isNode(dirty) ? setCreate() : null;
 
     if (inPlace) {
-      _neutralizePatchLinkage(dirty as Node);
-      inPlaceNodes = _collectLiveNodes(dirty as Node);
+      inPlaceTree.neutralizePatchLinkage(dirty as Node);
+      inPlaceNodes = inPlaceTree.collectLiveNodes(dirty as Node);
 
       /* The root must be an allowed tag and not clobbered: a parentless root
          cannot be removed, so it would come back unsanitized. Its name is read
@@ -2993,7 +2736,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       if (typeof nn === 'string') {
         const tagName = transformCaseFunc(nn);
         if (!ALLOWED_TAGS[tagName] || FORBID_TAGS[tagName]) {
-          _failClosed(dirty as Node, inPlaceNodes);
+          inPlaceTree.failClosed(dirty as Node, inPlaceNodes);
           throw typeErrorCreate(
             'root node is forbidden and cannot be sanitized in-place'
           );
@@ -3001,14 +2744,13 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       }
 
       if (_isClobbered(dirty as Element)) {
-        _failClosed(dirty as Node, inPlaceNodes);
+        inPlaceTree.failClosed(dirty as Node, inPlaceNodes);
         throw typeErrorCreate(
           'root node is clobbered and cannot be sanitized in-place'
         );
       }
 
-      IN_PLACE_VISITED = setCreate();
-      IN_PLACE_RETURNS = mapCreate();
+      inPlaceTree.startTracking();
     } else if (_isNode(dirty)) {
       /* If dirty is a DOM element, append to an empty document to avoid
          elements being stripped by the parser */
@@ -3068,11 +2810,6 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       }
     }
 
-    /* Remove first element node (ours) if FORCE_BODY is set */
-    if (body && FORCE_BODY) {
-      _forceRemove(body.firstChild);
-    }
-
     /* Get node iterator */
     const walkRoot: Node = inPlace ? (dirty as Node) : body;
 
@@ -3082,7 +2819,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
        propagates, never left half-sanitized. */
     try {
       if (inPlace) {
-        mirrorObserver = _observeMirrorTargets(inPlaceNodes);
+        mirrorObserver = inPlaceTree.observeMirrorTargets(inPlaceNodes);
         _sanitizeAttachedShadowRoots(dirty as Node);
       }
 
@@ -3092,26 +2829,27 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       }
 
       if (inPlace) {
-        _sanitizeUnvisitedNodes(dirty as Node, inPlaceNodes);
+        inPlaceTree.sanitizeUnvisitedNodes(dirty as Node, inPlaceNodes);
+      } else {
+        _sanitizeMirrorCopies(body);
       }
     } catch (error) {
       if (inPlace) {
-        _failClosed(dirty as Node, inPlaceNodes);
+        inPlaceTree.failClosed(dirty as Node, inPlaceNodes);
       }
 
       throw error;
     } finally {
       if (mirrorObserver) {
-        _neutralizeMirrorCopies(mirrorObserver);
+        inPlaceTree.neutralizeMirrorCopies(mirrorObserver);
       }
 
-      IN_PLACE_VISITED = outerVisited;
-      IN_PLACE_RETURNS = outerReturns;
+      inPlaceTree.restoreTracking(outerTracking);
     }
 
     if (inPlace) {
       // A removed root has no safe state to return
-      if (_neutralizeDiscarded(dirty as Node, inPlaceNodes)) {
+      if (inPlaceTree.neutralizeDiscarded(dirty as Node, inPlaceNodes)) {
         throw typeErrorCreate(
           'a node selected for removal could not be safely returned; ' +
             'refusing to sanitize in place'
@@ -3189,12 +2927,14 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     const outerTags = ALLOWED_TAGS;
     const outerAttr = ALLOWED_ATTR;
     const outerRemoved = DOMPurify.removed;
+    const outerShadowRoots = SANITIZED_SHADOW_ROOTS;
     ACTIVE_CONFIG = null;
 
     try {
       return _sanitize(dirty, cfg);
     } finally {
       ACTIVE_CONFIG = outerConfig;
+      SANITIZED_SHADOW_ROOTS = outerShadowRoots;
 
       if (outerConfig) {
         if (!SET_CONFIG) {

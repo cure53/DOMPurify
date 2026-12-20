@@ -18,6 +18,8 @@
       --accent: #2f2f2f;
       --accent-ink: #ffffff;
       --code: #111111;
+      --ok: #1a7f37;
+      --hit: #c2410c;
       --shadow: 0 12px 40px rgba(0, 0, 0, .08);
     }
 
@@ -32,6 +34,8 @@
         --accent: #e2e2e2;
         --accent-ink: #101010;
         --code: #f0f0f0;
+        --ok: #3fb950;
+        --hit: #f0883e;
         --shadow: 0 12px 40px rgba(0, 0, 0, .28);
       }
     }
@@ -95,7 +99,7 @@
     }
 
     .intro {
-      max-width: 760px;
+      max-width: 820px;
       margin: 0;
       color: var(--muted);
       font-size: 17px;
@@ -186,6 +190,67 @@
     button:hover,
     select:hover {
       border-color: var(--muted);
+    }
+
+    button.primary:active {
+      transform: translateY(1px);
+    }
+
+    button.primary.done {
+      border-color: var(--ok);
+      background: var(--ok);
+      color: #ffffff;
+    }
+
+    button:disabled {
+      opacity: .6;
+      cursor: progress;
+    }
+
+    .runline {
+      grid-column: 1 / -1;
+      display: flex;
+      gap: 9px;
+      align-items: center;
+      margin: 0;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .dot {
+      flex: none;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--border);
+    }
+
+    .ok .dot { background: var(--ok); }
+    .hit .dot { background: var(--hit); }
+    .hit strong { color: var(--hit); }
+
+    .ping .dot {
+      animation: ping .6s ease-out;
+    }
+
+    .flash {
+      animation: flash .7s ease-out;
+    }
+
+    @keyframes ping {
+      from { box-shadow: 0 0 0 0 var(--ok); transform: scale(1.5); }
+      to { box-shadow: 0 0 0 10px transparent; transform: scale(1); }
+    }
+
+    @keyframes flash {
+      from { box-shadow: 0 0 0 3px var(--ok); }
+      to { box-shadow: 0 0 0 3px transparent; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .flash, .ping .dot { animation: none; }
     }
 
     .checks {
@@ -293,6 +358,13 @@
       letter-spacing: -.04em;
     }
 
+    .sub {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    #removedLog .el { color: var(--hit); }
+
     pre {
       max-height: 180px;
       overflow: auto;
@@ -307,7 +379,7 @@
     }
 
     .note {
-      margin: 12px 14px 0;
+      margin: 12px 14px;
       color: var(--muted);
       font-size: 13px;
     }
@@ -395,14 +467,18 @@
   <main class="shell">
     <header>
       <div class="eyebrow">
-        <span class="pill">Demo build: main</span>
-        <span class="pill" id="versionPill">DOMPurify: loading…</span>
-        <span class="pill">HTML · SVG · MathML</span>
+        <span class="pill" id="versionPill">loading…</span>
+        <span>always the latest code from <a href="https://github.com/cure53/DOMPurify">main</a></span>
       </div>
       <h1>DOMPurify Demo</h1>
       <p class="intro">
-        Paste dirty markup, choose a preset, and inspect the sanitized string, rendered DOM, timing, and removed elements/attributes.
-        The default preview is intentionally detection-oriented, so modal dialogs are not suppressed when testing bypasses.
+        This is the demo for DOMPurify, a DOM-only, super-fast, uber-tolerant XSS sanitizer for HTML, MathML and SVG.
+        The box on the left comes filled with our own test vectors, but feel free to paste whatever you like.
+        Hit Sanitize and see what comes out on the right, what got thrown away and how long it took.
+      </p>
+      <p class="intro">
+        The preview further down renders the result for real and does not block dialogs. If an alert pops, you found a bypass.
+        In that case, please <a href="https://github.com/cure53/DOMPurify/security/policy">tell us about it</a>.
       </p>
       <div class="badges" aria-label="Project badges">
         <a href="https://www.npmjs.com/package/dompurify"><img src="https://img.shields.io/npm/v/dompurify.svg" alt="npm"></a>
@@ -422,36 +498,38 @@
       <div class="field">
         <label for="example">Example</label>
         <select id="example">
-          <option value="fixtures" selected>Upstream test vectors</option>
-          <option value="basic">Basic img onerror</option>
+          <option value="fixtures" selected>Our test vectors</option>
+          <option value="basic">img onerror</option>
           <option value="svg">SVG onload</option>
-          <option value="mathml">MathML link payload</option>
-          <option value="domclobbering">DOM clobbering-ish markup</option>
-          <option value="richtext">Harmless rich text</option>
+          <option value="mathml">MathML</option>
+          <option value="domclobbering">DOM clobbering</option>
+          <option value="richtext">Harmless markup</option>
         </select>
       </div>
 
       <div class="field">
-        <label for="preset">Preset</label>
+        <label for="preset">Config</label>
         <select id="preset">
-          <option value="default">Default: HTML + SVG + MathML</option>
+          <option value="default">Default, no config</option>
           <option value="html">HTML only</option>
-          <option value="strict">Strict: b, i, em, strong, a</option>
-          <option value="templates">Template-safe helper</option>
-          <option value="trusted">Trusted Types return value</option>
+          <option value="strict">Only b, i, em, strong, a</option>
+          <option value="templates">SAFE_FOR_TEMPLATES</option>
+          <option value="trusted">RETURN_TRUSTED_TYPE</option>
         </select>
       </div>
 
       <div class="field">
         <span class="label">Options</span>
         <div class="checks">
-          <label><input id="auto" type="checkbox" checked> Auto-run</label>
-          <label><input id="jquerySink" type="checkbox"> jQuery sink</label>
-          <label><input id="safePreview" type="checkbox"> Safe preview</label>
+          <label><input id="auto" type="checkbox" checked> Run as I type</label>
+          <label title="Passes the clean markup through jQuery's .html() first"><input id="jquerySink" type="checkbox"> Through jQuery</label>
+          <label title="Renders the preview in a sandboxed frame, nothing can run"><input id="safePreview" type="checkbox"> Sandboxed preview</label>
         </div>
       </div>
 
-      <button class="primary" id="sanitizeBtn" type="button">Sanitize</button>
+      <button class="primary" id="sanitizeBtn" type="button" title="Ctrl+Enter works too">Sanitize</button>
+
+      <p class="runline" id="runline"><span class="dot"></span><span id="runText">Nothing sanitized yet.</span></p>
     </section>
 
     <section class="workspace" aria-label="Sanitizer workbench">
@@ -460,54 +538,56 @@
           <h2>Dirty HTML</h2>
           <span class="meta" id="dirtyMeta">0 chars</span>
         </div>
-        <textarea id="dirty" spellcheck="false" placeholder="Paste payload here"></textarea>
+        <textarea id="dirty" spellcheck="false" placeholder="Paste your markup here, Ctrl+Enter sanitizes"></textarea>
       </article>
 
-      <article class="card">
+      <article class="card" id="cleanCard">
         <div class="card-header">
           <h2>Clean HTML</h2>
           <span class="meta" id="cleanMeta">0 chars</span>
         </div>
-        <textarea id="clean" spellcheck="false" readonly placeholder="Sanitized markup appears here"></textarea>
+        <textarea id="clean" spellcheck="false" readonly placeholder="The sanitized markup shows up here"></textarea>
       </article>
     </section>
 
-    <section class="preview-card" aria-label="Clean DOM preview">
+    <section class="preview-card" id="previewCard" aria-label="Rendered result">
       <div class="card-header">
-        <h2>Clean DOM Preview</h2>
-        <span class="meta" id="previewMode">Detection mode: dialogs allowed</span>
+        <h2>Rendered result</h2>
+        <span class="meta" id="previewMode">Dialogs can pop here</span>
       </div>
-      <iframe id="preview" src="about:blank" title="Sanitized DOM preview"></iframe>
+      <iframe id="preview" src="about:blank" title="Rendered result"></iframe>
       <p class="note">
-        Detection mode mirrors the old demo behavior: sanitized output is rendered in the frame and dialogs may pop if a bypass executes.
-        Safe preview restricts rendering for quieter inspection, but it is not the primary bypass signal.
+        The clean markup gets written into this frame as it is. Nothing is blocked, so a popping alert means something made it past the sanitizer.
+        Tick "Sandboxed preview" if you just want to look at the result in peace.
       </p>
     </section>
 
-    <section class="status-grid" aria-label="Sanitizer telemetry">
+    <section class="status-grid" id="stats" aria-label="Numbers">
       <div class="stat">
-        <span class="label">Timing</span>
-        <strong id="timing">–</strong>
+        <span class="label">Took</span>
+        <strong id="timing">-</strong>
+        <span class="sub" id="timingSub">&nbsp;</span>
       </div>
-      <div class="stat">
+      <div class="stat" id="removedStat">
         <span class="label">Removed</span>
-        <strong id="removedCount">–</strong>
+        <strong id="removedCount">-</strong>
+        <span class="sub" id="removedSub">&nbsp;</span>
       </div>
       <div class="stat">
-        <span class="label">Active config</span>
+        <span class="label">Config used</span>
         <pre id="activeConfig">{}</pre>
       </div>
     </section>
 
     <section class="status-grid" aria-label="Details">
       <div class="stat" style="grid-column: 1 / -1;">
-        <span class="label">Removed elements and attributes</span>
-        <pre id="removedLog">Sanitize something to inspect DOMPurify.removed.</pre>
+        <span class="label">What got removed</span>
+        <pre id="removedLog">Nothing sanitized yet.</pre>
       </div>
     </section>
 
     <p class="footer-note">
-      Helper note: DOMPurify.removed is shown for curiosity and debugging only. Do not use it for security-critical decisions.
+      The list above is DOMPurify.removed. It is nice for debugging and curiosity, but please don't use it for anything security-relevant.
     </p>
   </main>
 
@@ -520,19 +600,17 @@
       richtext: '<article><h2>Hello</h2><p>This is <em>harmless</em> rich text with <a href="https://github.com/cure53/DOMPurify">a link</a>.</p></article>'
     };
 
-    const dirty = document.getElementById('dirty');
-    const clean = document.getElementById('clean');
-    const preview = document.getElementById('preview');
-    const timing = document.getElementById('timing');
-    const removedCount = document.getElementById('removedCount');
-    const removedLog = document.getElementById('removedLog');
-    const activeConfig = document.getElementById('activeConfig');
-    const previewMode = document.getElementById('previewMode');
-    const dirtyMeta = document.getElementById('dirtyMeta');
-    const cleanMeta = document.getElementById('cleanMeta');
+    const byId = (id) => document.getElementById(id);
+    const dirty = byId('dirty');
+    const clean = byId('clean');
+    const button = byId('sanitizeBtn');
+    const runline = byId('runline');
+    const fmt = (n) => n.toLocaleString('en-US');
+    let runs = 0;
+    let doneTimer;
 
     function getConfig() {
-      const selected = document.getElementById('preset').value;
+      const selected = byId('preset').value;
       if (selected === 'html') return { USE_PROFILES: { html: true } };
       if (selected === 'strict') return { ALLOWED_TAGS: ['b', 'i', 'em', 'strong', 'a'], ALLOWED_ATTR: ['href', 'title'] };
       if (selected === 'templates') return { SAFE_FOR_TEMPLATES: true };
@@ -541,7 +619,10 @@
     }
 
     function describeRemoved(item) {
-      if (item.element) return '<' + item.element.nodeName.toLowerCase() + '>';
+      if (item.element) {
+        const name = item.element.nodeName.toLowerCase();
+        return item.element.nodeType === 1 ? '<' + name + '>' : name;
+      }
       if (item.attribute) {
         const owner = item.from && item.from.nodeName ? item.from.nodeName.toLowerCase() : 'unknown';
         return owner + '[@' + item.attribute.name + '="' + item.attribute.value + '"]';
@@ -549,33 +630,79 @@
       return JSON.stringify(item);
     }
 
+    // Removed items are attacker markup, so text nodes only
+    function showRemoved(removed) {
+      const log = byId('removedLog');
+      log.textContent = removed.length ? '' : 'Nothing, the input was clean already.';
+      removed.forEach((item) => {
+        const line = document.createElement('span');
+        line.className = item.element ? 'el' : 'attr';
+        line.textContent = describeRemoved(item) + '\n';
+        log.appendChild(line);
+      });
+    }
+
+    // A fresh frame per run, a once sandboxed one cannot be written to again
     function updatePreview(html) {
-      const safe = document.getElementById('safePreview').checked;
-      preview.removeAttribute('sandbox');
-      preview.src = 'about:blank';
+      const safe = byId('safePreview').checked;
+      const frame = document.createElement('iframe');
+      frame.id = 'preview';
+      frame.title = 'Rendered result';
 
       if (safe) {
-        preview.setAttribute('sandbox', '');
-        preview.srcdoc = html;
-        previewMode.textContent = 'Safe preview: scripts and dialogs blocked';
+        frame.setAttribute('sandbox', '');
+        frame.srcdoc = html;
+        byId('preview').replaceWith(frame);
+        byId('previewMode').textContent = 'Sandboxed, nothing can run';
         return;
       }
 
-      previewMode.textContent = 'Detection mode: dialogs allowed';
-      const doc = preview.contentDocument;
+      byId('preview').replaceWith(frame);
+      byId('previewMode').textContent = 'Dialogs can pop here';
+      const doc = frame.contentDocument;
       doc.open();
       doc.write(html);
       doc.close();
     }
 
-    function sanitize() {
+    // Restarts a CSS animation
+    function replay(el, name) {
+      el.classList.remove(name);
+      void el.offsetWidth;
+      el.classList.add(name);
+    }
+
+    // Visible feedback for a click, even if the output did not change
+    function celebrate() {
+      [byId('cleanCard'), byId('previewCard'), byId('stats')].forEach((el) => replay(el, 'flash'));
+      replay(runline, 'ping');
+      button.textContent = 'Sanitized ✓';
+      button.classList.add('done');
+      clearTimeout(doneTimer);
+      doneTimer = setTimeout(() => {
+        button.textContent = 'Sanitize';
+        button.classList.remove('done');
+      }, 900);
+    }
+
+    function sanitize(clicked) {
       const config = getConfig();
+      let result;
       const started = performance.now();
-      const result = DOMPurify.sanitize(dirty.value, config);
+      try {
+        result = DOMPurify.sanitize(dirty.value, config);
+      } catch (error) {
+        console.error(error);
+        runline.className = 'runline hit';
+        byId('runText').textContent = 'DOMPurify threw: ' + error.message;
+        return;
+      }
       const elapsed = performance.now() - started;
       const html = result && result.toString ? result.toString() : String(result);
+      const removed = DOMPurify.removed;
+      const elements = removed.filter((item) => item.element).length;
 
-      if (document.getElementById('jquerySink').checked && window.jQuery) {
+      if (byId('jquerySink').checked && window.jQuery) {
         const tmp = document.implementation.createHTMLDocument('jquery-sink');
         jQuery(tmp.body).html(html);
         clean.value = jQuery(tmp.body).html();
@@ -583,42 +710,66 @@
         clean.value = html;
       }
 
-      timing.textContent = elapsed.toFixed(2) + 'ms';
-      removedCount.textContent = DOMPurify.removed.length;
-      removedLog.textContent = DOMPurify.removed.length
-        ? DOMPurify.removed.map(describeRemoved).join('\n')
-        : 'Nothing removed.';
-      activeConfig.textContent = JSON.stringify(config, null, 2);
-      dirtyMeta.textContent = dirty.value.length + ' chars';
-      cleanMeta.textContent = clean.value.length + ' chars';
+      const before = dirty.value.length;
+      const after = clean.value.length;
+      const diff = before ? Math.round((after - before) / before * 100) : 0;
+      const hit = removed.length > 0;
+      runs++;
+
+      byId('timing').textContent = elapsed.toFixed(2) + 'ms';
+      byId('timingSub').textContent = 'run ' + runs + ', ' + new Date().toLocaleTimeString('en-GB');
+      byId('removedCount').textContent = fmt(removed.length);
+      byId('removedSub').textContent = hit
+        ? fmt(elements) + ' nodes, ' + fmt(removed.length - elements) + ' attributes'
+        : 'nothing to complain about';
+      byId('removedStat').className = hit ? 'stat hit' : 'stat';
+      byId('activeConfig').textContent = JSON.stringify(config, null, 2);
+      byId('dirtyMeta').textContent = fmt(before) + ' chars';
+      byId('cleanMeta').textContent = fmt(after) + ' chars' + (diff ? ' (' + (diff > 0 ? '+' : '') + diff + '%)' : '');
+      showRemoved(removed);
+
+      runline.className = hit ? 'runline hit' : 'runline ok';
+      byId('runText').textContent = 'Run ' + runs + ': ' + fmt(before) + ' chars in, ' + fmt(after) + ' out, '
+        + (hit ? fmt(removed.length) + (removed.length === 1 ? ' thing' : ' things') + ' removed' : 'nothing removed') + ', took ' + elapsed.toFixed(2) + 'ms.';
+
       updatePreview(clean.value);
+      if (clicked) celebrate();
     }
 
     async function loadFixtures() {
-      dirty.value = '<!-- Loading upstream test vectors… -->\n';
+      dirty.value = '<!-- Loading our test vectors… -->\n';
+      byId('runText').textContent = 'Fetching the test vectors…';
+      button.disabled = true;
       try {
         const { default: data } = await import('https://cdn.jsdelivr.net/gh/cure53/DOMPurify@main/test/fixtures/expect.mjs');
-        dirty.value = '<!-- Upstream DOMPurify test vectors -->\n\n' + data.map((entry) => entry.payload).join('\n\n');
+        dirty.value = '<!-- DOMPurify test vectors, ' + data.length + ' of them -->\n\n' + data.map((entry) => entry.payload).join('\n\n');
       } catch (error) {
         console.error(error);
-        dirty.value = '<!-- Could not load test vectors. Paste your own HTML to test. -->';
+        dirty.value = '<!-- Could not load the test vectors, sorry. Paste your own markup instead. -->';
       }
-      sanitize();
+      button.disabled = false;
+      sanitize(true);
     }
 
-    document.getElementById('versionPill').textContent = 'DOMPurify: ' + (DOMPurify.version || 'main');
-    document.getElementById('sanitizeBtn').addEventListener('click', sanitize);
-    document.getElementById('dirty').addEventListener('input', () => {
-      dirtyMeta.textContent = dirty.value.length + ' chars';
-      if (document.getElementById('auto').checked) sanitize();
+    byId('versionPill').textContent = 'DOMPurify ' + (DOMPurify.version || 'main');
+    button.addEventListener('click', () => sanitize(true));
+    dirty.addEventListener('input', () => {
+      byId('dirtyMeta').textContent = fmt(dirty.value.length) + ' chars';
+      if (byId('auto').checked) sanitize(false);
     });
-    document.getElementById('preset').addEventListener('change', sanitize);
-    document.getElementById('jquerySink').addEventListener('change', sanitize);
-    document.getElementById('safePreview').addEventListener('change', sanitize);
-    document.getElementById('example').addEventListener('change', async (event) => {
+    dirty.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        sanitize(true);
+      }
+    });
+    ['preset', 'jquerySink', 'safePreview'].forEach((id) => {
+      byId(id).addEventListener('change', () => sanitize(true));
+    });
+    byId('example').addEventListener('change', (event) => {
       if (event.target.value === 'fixtures') return loadFixtures();
       dirty.value = examples[event.target.value];
-      sanitize();
+      sanitize(true);
     });
 
     loadFixtures();

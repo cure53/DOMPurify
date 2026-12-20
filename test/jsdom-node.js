@@ -4,7 +4,9 @@
 
 // Test DOMPurify + jsdom using Node.js (version 8 and up)
 const createDOMPurify = require(
-  process.env.DOMPURIFY_COV ? '../dist/purify.cov.cjs' : '../dist/purify.cjs'
+  process.env.DOMPURIFY_COV
+    ? '../coverage/purify.cov.cjs'
+    : '../dist/purify.cjs'
 );
 const jsdom = require('jsdom');
 const { JSDOM, VirtualConsole } = jsdom;
