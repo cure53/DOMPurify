@@ -1,4 +1,4 @@
-/*! @license DOMPurify 3.5.1 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.1/LICENSE */
+/*! @license DOMPurify 3.5.2 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.2/LICENSE */
 "use strict";
 function _OverloadYield(e, d) {
 	this.v = e, this.k = d;
@@ -8,26 +8,26 @@ function _arrayLikeToArray(r, a) {
 	for (var e = 0, n = Array(a); e < a; e++) n[e] = r[e];
 	return n;
 }
-function _iterableToArrayLimit(r, t) {
-	var e = null == r ? null : "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"];
-	if (Array.isArray(r) && (null == e || e === ("undefined" != typeof Symbol && [][Symbol.iterator]) || e === []["@@iterator"])) return r;
-	if (null != e) {
-		var l, n, i, a, u = [], o = !0, f = !1;
+function _iterableToArrayLimit(r, l) {
+	var t = null == r ? null : "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"];
+	if (Array.isArray(r) && (null == t || t === ("undefined" != typeof Symbol && [][Symbol.iterator]) || t === []["@@iterator"])) return r;
+	if (null != t) {
+		var e, n, i, a, o = [], u = !0, f = !1;
 		try {
-			if (i = (e = e.call(r)).next, 0 === t) {
-				if (Object(e) !== e) return;
-				o = !1;
-			} else for (; !(o = (l = i.call(e)).done) && (u.push(l.value), u.length !== t); o = !0);
+			if (i = (t = t.call(r)).next, 0 === l) {
+				if (Object(t) !== t) return;
+				u = !1;
+			} else for (; !(u = (e = i.call(t)).done) && (o.push(e.value), o.length !== l); u = !0);
 		} catch (r) {
 			f = !0, n = r;
 		} finally {
 			try {
-				if (!o && null != e.return && (a = e.return(), Object(a) !== a)) return;
+				if (!u && null != (a = t.return) && (a = a.call(t), Object(a) !== a)) return;
 			} finally {
 				if (f) throw n;
 			}
 		}
-		return u;
+		return o;
 	}
 }
 function _nonIterableRest() {
@@ -1374,7 +1374,7 @@ const _resolveObjectOption = function _resolveObjectOption(cfg, key, fallback) {
 function createDOMPurify() {
 	let window = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : getGlobal();
 	const DOMPurify = (root) => createDOMPurify(root);
-	DOMPurify.version = "3.5.1";
+	DOMPurify.version = "3.5.2";
 	DOMPurify.removed = [];
 	if (!window || !window.document || window.document.nodeType !== NODE_TYPE.document || !window.Element) {
 		DOMPurify.isSupported = false;
