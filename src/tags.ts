@@ -274,7 +274,6 @@ export const mathMlDisallowed = freeze([
   'semantics',
   'annotation',
   'annotation-xml',
-  'mprescripts',
   'none',
 ] as const);
 

@@ -2,41 +2,22 @@ const {
   entries,
   keys: objectKeys,
   setPrototypeOf,
-  isFrozen,
   getPrototypeOf,
   getOwnPropertyDescriptor,
 } = Object;
 
-let { freeze, seal, create } = Object; // eslint-disable-line import/no-mutable-exports
-let { apply, construct } = typeof Reflect !== 'undefined' && Reflect;
+const { freeze, seal, create } = Object;
+const { apply, construct } = Reflect;
 
-if (!freeze) {
-  freeze = function <T>(x: T): T {
-    return x;
-  };
-}
-
-if (!seal) {
-  seal = function <T>(x: T): T {
-    return x;
-  };
-}
-
-if (!apply) {
-  apply = function <T>(
-    func: (thisArg: any, ...args: any[]) => T,
-    thisArg: any,
-    ...args: any[]
-  ): T {
-    return func.apply(thisArg, args);
-  };
-}
-
-if (!construct) {
-  construct = function <T>(Func: new (...args: any[]) => T, ...args: any[]): T {
-    return new Func(...args);
-  };
-}
+// https://developer.mozilla.org/en-US/docs/Web/API/Node/nodeType
+const NODE_TYPE = {
+  element: 1,
+  text: 3,
+  processingInstruction: 7,
+  comment: 8,
+  document: 9,
+  documentFragment: 11,
+};
 
 const arrayForEach = unapply(Array.prototype.forEach);
 const arrayLastIndexOf = unapply(Array.prototype.lastIndexOf);
@@ -121,12 +102,10 @@ function addToSet(
   array: readonly unknown[],
   transformCaseFunc: ReturnType<typeof unapply<string>> = stringToLowerCase
 ): Record<string, boolean> {
-  if (setPrototypeOf) {
-    // Make 'in' and truthy checks like Boolean(set.constructor)
-    // independent of any properties defined on Object.prototype.
-    // Prevent prototype setters from intercepting set as a this value.
-    setPrototypeOf(set, null);
-  }
+  // Make 'in' and truthy checks like Boolean(set.constructor)
+  // independent of any properties defined on Object.prototype.
+  // Prevent prototype setters from intercepting set as a this value.
+  setPrototypeOf(set, null);
 
   if (!arrayIsArray(array)) {
     return set;
@@ -134,43 +113,34 @@ function addToSet(
 
   let l = array.length;
   while (l--) {
-    let element = array[l];
+    const element = array[l];
 
-    if (typeof element === 'string') {
-      const lcElement = transformCaseFunc(element);
-
-      if (lcElement !== element) {
-        // Config presets (e.g. tags.js, attrs.js) are immutable.
-        if (!isFrozen(array)) {
-          (array as unknown[])[l] = lcElement;
-        }
-
-        element = lcElement;
-      }
-    }
-
-    set[element as string] = true;
+    set[
+      typeof element === 'string'
+        ? transformCaseFunc(element)
+        : (element as string)
+    ] = true;
   }
 
   return set;
 }
 
 /**
- * Clean up an array to harden against CSPP
+ * Copy an array to harden against CSPP: holes are filled with null, so a
+ * polluted Array.prototype index cannot show through. The caller's array is
+ * left untouched.
  *
- * @param array - The array to be cleaned.
- * @returns The cleaned version of the array
+ * @param array - The array to be copied.
+ * @returns The cleaned copy of the array
  */
 function cleanArray<T>(array: T[]): Array<T | null> {
-  for (let index = 0; index < array.length; index++) {
-    const isPropertyExist = objectHasOwnProperty(array, index);
+  const copy: Array<T | null> = [];
 
-    if (!isPropertyExist) {
-      array[index] = null;
-    }
+  for (let index = 0; index < array.length; index++) {
+    copy[index] = objectHasOwnProperty(array, index) ? array[index] : null;
   }
 
-  return array;
+  return copy;
 }
 
 /**
@@ -182,21 +152,18 @@ function cleanArray<T>(array: T[]): Array<T | null> {
 function clone<T extends Record<string, any>>(object: T): T {
   const newObject = create(null);
 
+  // Object.entries() yields own enumerable properties only
   for (const [property, value] of entries(object)) {
-    const isPropertyExist = objectHasOwnProperty(object, property);
-
-    if (isPropertyExist) {
-      if (arrayIsArray(value)) {
-        newObject[property] = cleanArray(value);
-      } else if (
-        value &&
-        typeof value === 'object' &&
-        value.constructor === Object
-      ) {
-        newObject[property] = clone(value);
-      } else {
-        newObject[property] = value;
-      }
+    if (arrayIsArray(value)) {
+      newObject[property] = cleanArray(value);
+    } else if (
+      value &&
+      typeof value === 'object' &&
+      value.constructor === Object
+    ) {
+      newObject[property] = clone(value);
+    } else {
+      newObject[property] = value;
     }
   }
 
@@ -355,6 +322,8 @@ function isRegex(value: unknown): value is RegExp {
 }
 
 export {
+  // DOM
+  NODE_TYPE,
   // Array
   arrayForEach,
   arrayIsArray,

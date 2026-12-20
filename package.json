@@ -28,7 +28,7 @@
     "test:browser:legacy": "node test/browser/legacy-runner.js",
     "test:ci": "cross-env NODE_ENV=test npm run test:jsdom && npm run test:browser",
     "test:fuzz": "cross-env NODE_ENV=test node test/fuzz/sanitize.fast-check.js",
-    "coverage": "rimraf .nyc_output coverage dist/purify.cov.cjs.js && npm run build:cov && cross-env NODE_ENV=test DOMPURIFY_COV=1 node test/jsdom-node-runner --dot && nyc report --reporter=html --reporter=text --report-dir=coverage",
+    "coverage": "rimraf .nyc_output coverage && npm run build:cov && cross-env NODE_ENV=test DOMPURIFY_COV=1 node test/jsdom-node-runner --dot && nyc report --reporter=html --reporter=text --report-dir=coverage",
     "verify-typescript": "node ./typescript/verify.js"
   },
   "main": "./dist/purify.cjs.js",
@@ -54,6 +54,7 @@
   },
   "files": [
     "dist",
+    "!dist/purify.cov.*",
     "src",
     "LICENSE-MPL"
   ],
@@ -122,13 +123,13 @@
     "@babel/core": "^7.29.7",
     "@babel/preset-env": "^7.29.7",
     "@babel/preset-typescript": "^7.29.7",
-    "@playwright/test": "^1.61.0",
-    "@rollup/plugin-babel": "^7.1.0",
+    "@playwright/test": "^1.66.0",
+    "@rollup/plugin-babel": "^7.2.1",
     "@types/estree": "^1.0.9",
-    "@types/node": "^26.6.1",
+    "@types/node": "^26.6.12",
     "babel-plugin-istanbul": "^8.0.0",
     "cross-env": "^10.1.0",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-prettier": "^5.5.7",
     "fast-check": "^4.10.1",
     "happy-dom": "^21.0.1",
@@ -141,8 +142,8 @@
     "qunit": "^3.0.0",
     "qunit-tap": "^1.5.0",
     "rimraf": "^6.0.1",
-    "rolldown": "^1.2.9",
-    "rolldown-plugin-dts": "^0.30.2",
+    "rolldown": "^1.5.0",
+    "rolldown-plugin-dts": "^0.31.0",
     "typescript": "^5.6.3",
     "xo": "^0.60.0"
   },
@@ -151,7 +152,7 @@
   },
   "name": "dompurify",
   "description": "DOMPurify is a DOM-only, super-fast, uber-tolerant XSS sanitizer for HTML, MathML and SVG. It runs as JavaScript and works in all modern browsers, as well as in Node.js (via jsdom). DOMPurify is written by security people who have vast background in web attacks and XSS. Fear not.",
-  "version": "3.5.1",
+  "version": "3.5.2",
   "directories": {
     "test": "test"
   },
@@ -181,7 +182,7 @@
   "overrides": {
     "js-yaml": "^4.2.0",
     "purify-edge": {
-      "dompurify": "3.4.17"
+      "dompurify": "3.5.1"
     },
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.3"
@@ -196,6 +197,9 @@
     },
     "rimraf@^6.0.1": {
       "glob": "^14.0.3"
+    },
+    "eslint": {
+      "file-entry-cache": "^8.0.0"
     }
   }
 }

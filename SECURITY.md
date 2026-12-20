@@ -36,6 +36,12 @@ finding is a hardening bug and not a bypass of a guarantee:
   at that point.
 - **`SAFE_FOR_TEMPLATES` and anything but `{{ }}`, `${ }` and `<% %>`.** Other
   template syntaxes and framework directives are not scrubbed.
+- **`<selectedcontent>` allowed through configuration.** The engine copies the
+  selected `<option>` into it whenever the selection changes, on its own
+  schedule and also after the sanitizer has passed the element. DOMPurify
+  removes the element by default, and that is the guarantee. When a
+  configuration allows it, the copies are sanitized again after the walk, but
+  what the engine does with this element is new and still changing.
 - **`IN_PLACE` with hooks or custom elements that keep changing the tree.**
   DOMPurify fails closed where it can, see the README for the two cases it
   cannot follow.

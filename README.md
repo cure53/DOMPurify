@@ -6,7 +6,7 @@
 
 DOMPurify is a DOM-only, super-fast, uber-tolerant XSS sanitizer for HTML, MathML and SVG.
 
-It's also very simple to use and get started with. DOMPurify was [started in February 2014](https://github.com/cure53/DOMPurify/commit/a630922616927373485e0e787ab19e73e3691b2b) and, meanwhile, has reached version **v3.5.1**.
+It's also very simple to use and get started with. DOMPurify was [started in February 2014](https://github.com/cure53/DOMPurify/commit/a630922616927373485e0e787ab19e73e3691b2b) and, meanwhile, has reached version **v3.5.2**.
 
 DOMPurify runs as JavaScript and works in all modern browsers (Safari (10+), Opera (15+), Edge, Firefox and Chrome - as well as almost anything else using Blink, Gecko or WebKit). It doesn't break on MSIE or other legacy browsers. It simply does nothing.
 
@@ -195,6 +195,8 @@ window.trustedTypes.createPolicy('default', {
 
 When no `TRUSTED_TYPES_POLICY` is supplied, DOMPurify attempts to create its own internal Trusted Types policy named `dompurify`. If your page already defines its own policy together with a strict CSP (for example `trusted-types my-organization`) that does not allow a policy named `dompurify`, this attempt is blocked by the browser and logs a `TrustedTypes policy dompurify could not be created.` warning along with a CSP violation.
 
+A policy passed as `TRUSTED_TYPES_POLICY` stays active for later `sanitize` calls that pass none: it receives their input and signs their output until you pass another policy, pass `null`, or call `DOMPurify.clearConfig()`.
+
 To stop DOMPurify from creating its internal fallback policy, pass `TRUSTED_TYPES_POLICY: null`. This is the right choice when you call `DOMPurify.sanitize` from inside your own policy's `createHTML`, and it means you do not have to add `dompurify` to your CSP's `trusted-types` allowlist.
 
 ```js
@@ -286,6 +288,7 @@ const clean = DOMPurify.sanitize(dirty, { ADD_TAGS: ['my-tag'] });
 const clean = DOMPurify.sanitize(dirty, { ADD_ATTR: ['my-attr'] });
 
 // use functions to control which additional tags and attributes are allowed
+// (they extend the allow-lists, so they are only called for names that are not allowed already)
 const allowlist = {
   one: ['attribute-one'],
   two: ['attribute-two'],
@@ -581,7 +584,7 @@ These are our npm scripts:
   - `npm run test:fuzz` to run a small fuzzer covering `sanitize()` and CONFIG
 - `npm run bench` to run the jsdom micro-benchmark over the built `dist/purify.cjs` (build first; `--json` and `--compare a.json b.json` support A/B runs across branches - results are directional, confirm user-facing claims in real browsers)
 - `npm run coverage` to build an instrumented bundle, run the jsdom suite, and write a local HTML line/branch coverage report to `coverage/index.html` (jsdom scope only, not run in CI)
-  - `npm run build:cov` to only build the instrumented coverage bundle
+  - `npm run build:cov` to only build the instrumented coverage bundle (written to `coverage/`, never to `dist/`)
 - `npm run lint` to lint the sources using ESLint via xo
 - `npm run format` to format JavaScript/TypeScript and Markdown sources with Prettier
   - `npm run format:js` to only format JavaScript/TypeScript sources

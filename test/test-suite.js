@@ -1252,6 +1252,91 @@
     });
 
     QUnit.test(
+      'template scrub covers text reparsed out of captions after a parse-time patch',
+      (assert) => {
+        // Declarative partial updates expand <template for> while the HTML
+        // parser runs. A marker inside a <caption> lets the patch insert
+        // captions/table structure there, a shape the parser repairs by
+        // closing the caption and foster-parenting text on the next parse.
+        const payload = "Object.constructor('window.__pwn=1')()";
+        const dirty =
+          '{<table><caption><?marker name="a"></caption></table>' +
+          '<template for="a"><caption>q</caption>{' +
+          payload +
+          '}<caption>r</caption>}</template>';
+        const config = { SAFE_FOR_TEMPLATES: true };
+        const marker = /\{\{|\}\}|\$\{|<%|%>/;
+        const reparseText = (html) => {
+          const div = document.createElement('div');
+          div.innerHTML = html;
+          return div.textContent;
+        };
+        const reparseBodyText = (html) =>
+          new window.DOMParser().parseFromString(html, 'text/html').body
+            .textContent;
+        const live = '{{' + payload + '}}';
+
+        const clean = DOMPurify.sanitize(dirty, config);
+        assert.notOk(marker.test(clean), `no markers in output: ${clean}`);
+        assert.notOk(
+          reparseText(clean).includes(live),
+          `no reassembled expression: ${reparseText(clean)}`
+        );
+
+        const dom = DOMPurify.sanitize(dirty, {
+          ...config,
+          RETURN_DOM: true,
+        });
+        assert.notOk(
+          reparseText(dom.innerHTML).includes(live),
+          `no reassembled expression in RETURN_DOM: ${dom.innerHTML}`
+        );
+
+        const fragment = DOMPurify.sanitize(dirty, {
+          ...config,
+          RETURN_DOM_FRAGMENT: true,
+        });
+        const holder = document.createElement('div');
+        holder.appendChild(fragment);
+        assert.notOk(
+          reparseText(holder.innerHTML).includes(live),
+          `no reassembled expression in fragment: ${holder.innerHTML}`
+        );
+
+        const whole = DOMPurify.sanitize(dirty, {
+          ...config,
+          WHOLE_DOCUMENT: true,
+        });
+        assert.notOk(
+          marker.test(whole),
+          `no markers in whole document output: ${whole}`
+        );
+        assert.notOk(
+          reparseBodyText(whole).includes(live),
+          `no reassembled expression in WHOLE_DOCUMENT: ${whole}`
+        );
+
+        const parsed = new window.DOMParser().parseFromString(
+          dirty,
+          'text/html'
+        ).body;
+        const fromNode = DOMPurify.sanitize(parsed, config);
+        assert.notOk(
+          reparseText(fromNode).includes(live),
+          `no reassembled expression from node input: ${fromNode}`
+        );
+
+        const root = document.createElement('div');
+        root.innerHTML = dirty;
+        DOMPurify.sanitize(root, { ...config, IN_PLACE: true });
+        assert.notOk(
+          reparseText(root.innerHTML).includes(live),
+          `no reassembled expression in IN_PLACE: ${root.innerHTML}`
+        );
+      }
+    );
+
+    QUnit.test(
       'template scrub covers markers split across kept elements',
       (assert) => {
         const config = { SAFE_FOR_TEMPLATES: true };
@@ -1750,7 +1835,8 @@
     QUnit.test(
       'a nested sanitize() call keeps a persistent setConfig() intact',
       (assert) => {
-        const dirty = '<b title="t">a</b><i>b</i><a href="https://x.test/">c</a>';
+        const dirty =
+          '<b title="t">a</b><i>b</i><a href="https://x.test/">c</a>';
         DOMPurify.setConfig({ ALLOWED_TAGS: ['b'], ALLOWED_ATTR: ['title'] });
         try {
           const expected = DOMPurify.sanitize(dirty);
@@ -1799,7 +1885,8 @@
     QUnit.test(
       'a nested sanitize() call from a config callback does not change the outer call',
       (assert) => {
-        const dirty = '<foo-bar>a</foo-bar><i>b</i><a href="https://x.test/">c</a>';
+        const dirty =
+          '<foo-bar>a</foo-bar><i>b</i><a href="https://x.test/">c</a>';
         const outer = (tagNameCheck) => ({
           ALLOWED_TAGS: ['i'],
           CUSTOM_ELEMENT_HANDLING: { tagNameCheck },
@@ -6933,9 +7020,10 @@
     // sanitizer that only inspects the static markup misses the eventual
     // script payload that the engine clones in.
     //
-    // Fix: forbid <selectedcontent> unless explicitly opted in. When
-    // opted in, refresh-after-sanitize: re-walk the subtree after
-    // letting the engine populate the mirror.
+    // Fix: remove <selectedcontent> unless a configuration allows it.
+    // That default is the guarantee. When the element is allowed, the
+    // copies get a sanitize pass of their own after the walk; this is
+    // best effort (see SECURITY.md), as the engine decides when it copies.
     // =======================================================================
 
     QUnit.module('Regression — selectedcontent (3.4.5)');
@@ -6955,10 +7043,11 @@
     });
 
     QUnit.test(
-      'refresh-after-sanitize covers post-clone mirror payload',
+      'allowed <selectedcontent> after the option holds no armed copy',
       (assert) => {
-        // Even if some configuration allows the selectedcontent element,
-        // the post-sanitize refresh should catch the cloned-in subtree.
+        // With the element allowed and placed after the option, the walk
+        // reaches the copy after it cleaned the option. The other order is
+        // covered by the adversarial review regressions further down.
         // Run only in real browsers where the engine implements the mirror.
         if (typeof window.HTMLSelectedContentElement === 'undefined') {
           assert.ok(
@@ -9516,6 +9605,297 @@
         assert.ok(
           /p\{color:red\}/.test(out),
           `legitimate CSS must survive - got: ${out}`
+        );
+      }
+    );
+
+    QUnit.module('Adversarial review (2026-12) regressions');
+
+    /*
+     * A nested shadow root was reached twice: once from the walk for attached
+     * roots and once from the root hosting it, and each of those repeated the
+     * work for everything below. Depth n cost 2^n passes, and hooks fired as
+     * often. Every root is now sanitized once per call.
+     */
+    QUnit.test(
+      'nested shadow roots are sanitized once each, not 2^depth times',
+      (assert) => {
+        const root = document.createElement('div');
+        if (typeof root.attachShadow !== 'function') {
+          assert.expect(0);
+          return;
+        }
+
+        const depth = 12;
+        let host = root;
+        for (let i = 0; i < depth; i++) {
+          const shadow = host.attachShadow({ mode: 'open' });
+          const child = document.createElement('div');
+          child.setAttribute('onclick', 'alert(1)');
+          shadow.appendChild(child);
+          host = child;
+        }
+
+        let calls = 0;
+        DOMPurify.addHook('uponSanitizeShadowNode', () => {
+          calls++;
+        });
+        try {
+          DOMPurify.sanitize(root, { IN_PLACE: true });
+        } finally {
+          DOMPurify.removeAllHooks();
+        }
+
+        assert.equal(calls, depth, 'one hook call per shadow node');
+
+        let node = root;
+        let armed = 0;
+        while (node.shadowRoot) {
+          node = node.shadowRoot.firstChild;
+          armed += node.hasAttribute('onclick') ? 1 : 0;
+        }
+
+        assert.equal(armed, 0, 'every level was sanitized');
+      }
+    );
+
+    /*
+     * The IN_PLACE pre-pass removed range markers through
+     * Element.prototype.remove, which throws on comments and processing
+     * instructions; the error was swallowed and the markers stayed until the
+     * walk reached them.
+     */
+    QUnit.test(
+      'IN_PLACE pre-pass removes markup comments before the walk starts',
+      (assert) => {
+        const root = document.createElement('div');
+        root.innerHTML = 'a<!--<x-->b';
+        const seen = [];
+        DOMPurify.addHook('beforeSanitizeElements', (node) => {
+          seen.push(node.nodeName);
+        });
+        try {
+          DOMPurify.sanitize(root, { IN_PLACE: true });
+        } finally {
+          DOMPurify.removeAllHooks();
+        }
+
+        assert.equal(root.innerHTML, 'ab');
+        assert.equal(
+          seen.indexOf('#comment'),
+          -1,
+          'the comment was gone before the walk'
+        );
+        assert.equal(DOMPurify.removed.length, 1, 'and was still recorded');
+      }
+    );
+
+    /*
+     * _forceRemove went through the parent's own removeChild and fell back to
+     * Element.prototype.remove. With SANITIZE_DOM off, a form control that
+     * re-associates mid-walk can shadow removeChild after the form was
+     * checked, and the fallback throws "Illegal invocation" on a comment.
+     */
+    QUnit.test(
+      'removal does not depend on the removeChild of the parent form',
+      (assert) => {
+        const out = DOMPurify.sanitize(
+          '<form id="f1"><input name="removeChild" form="f2">text<!--c--></form><form id="f2"></form>',
+          { SANITIZE_DOM: false }
+        );
+        assert.notOk(/<!--/.test(out), `comment must be removed - got: ${out}`);
+      }
+    );
+
+    /*
+     * FORCE_BODY removed "the first child of the walk root". Under
+     * WHOLE_DOCUMENT that is <head>, and for a body node passed in it is the
+     * caller's own first child.
+     */
+    QUnit.test('FORCE_BODY with WHOLE_DOCUMENT keeps <head>', (assert) => {
+      const out = DOMPurify.sanitize('<b>x</b>', {
+        WHOLE_DOCUMENT: true,
+        FORCE_BODY: true,
+      });
+      assert.equal(out, '<html><head></head><body><b>x</b></body></html>');
+      assert.equal(DOMPurify.removed.length, 1, 'only the marker was removed');
+    });
+
+    QUnit.test(
+      'FORCE_BODY keeps the first child of a body node passed in',
+      (assert) => {
+        const body = document.createElement('body');
+        body.innerHTML = '<p>first</p><p>second</p>';
+        assert.equal(
+          DOMPurify.sanitize(body, { FORCE_BODY: true }),
+          '<p>first</p><p>second</p>'
+        );
+      }
+    );
+
+    /*
+     * Empty input was parsed as "<!-->", which came back as "<!---->" once
+     * comments were allowed and FORCE_BODY put it into the body, and threw
+     * under a non-HTML NAMESPACE with FORCE_BODY.
+     */
+    QUnit.test('empty input yields empty output in every mode', (assert) => {
+      assert.equal(
+        DOMPurify.sanitize('', { ADD_TAGS: ['#comment'], FORCE_BODY: true }),
+        ''
+      );
+      assert.equal(
+        DOMPurify.sanitize(null, { ADD_TAGS: ['#comment'], FORCE_BODY: true }),
+        ''
+      );
+      assert.equal(
+        DOMPurify.sanitize('', {
+          NAMESPACE: 'http://www.w3.org/2000/svg',
+          FORCE_BODY: true,
+        }),
+        ''
+      );
+      assert.equal(
+        DOMPurify.sanitize('', { RETURN_DOM: true }).childNodes.length,
+        0
+      );
+    });
+
+    /*
+     * addToSet lowercased the caller's array in place. A FORBID_TAGS array
+     * shared between an HTML call and a case-sensitive XHTML call stopped
+     * forbidding the tag in the second one.
+     */
+    QUnit.test('config arrays are not modified by sanitize()', (assert) => {
+      const forbid = ['feBlend'];
+      const sparse = ['b', , 'i']; // eslint-disable-line no-sparse-arrays
+      DOMPurify.sanitize('<b>x</b>', {
+        FORBID_TAGS: forbid,
+        ALLOWED_TAGS: sparse,
+      });
+      assert.deepEqual(forbid, ['feBlend']);
+      assert.notOk(1 in sparse, 'holes stay holes');
+
+      const out = DOMPurify.sanitize(
+        '<svg xmlns="http://www.w3.org/2000/svg"><filter><feBlend/></filter></svg>',
+        {
+          ADD_TAGS: ['feBlend'],
+          FORBID_TAGS: forbid,
+          PARSER_MEDIA_TYPE: 'application/xhtml+xml',
+        }
+      );
+      assert.notOk(
+        /feBlend/.test(out),
+        `feBlend stays forbidden - got: ${out}`
+      );
+    });
+
+    /*
+     * document.currentScript can be shadowed by a named element. Only a real
+     * script element may supply the Trusted Types policy name suffix.
+     */
+    QUnit.test(
+      'a clobbered document.currentScript does not steer the policy name',
+      (assert) => {
+        const img = document.createElement('img');
+        img.setAttribute('name', 'currentScript');
+        img.setAttribute('data-tt-policy-suffix', 'attacker');
+        document.body.appendChild(img);
+
+        const tt = window.trustedTypes;
+        if (
+          document.currentScript !== img ||
+          !tt ||
+          typeof tt.createPolicy !== 'function'
+        ) {
+          // No named access on document, or no Trusted Types, in this engine
+          img.remove();
+          assert.expect(0);
+          return;
+        }
+
+        const names = [];
+        const original = tt.createPolicy;
+        tt.createPolicy = (name, rules) => {
+          names.push(name);
+          return rules;
+        };
+        try {
+          DOMPurify(window).sanitize('<b>x</b>');
+        } finally {
+          tt.createPolicy = original;
+          img.remove();
+        }
+
+        assert.deepEqual(names, ['dompurify']);
+      }
+    );
+
+    /*
+     * ADD_TAGS / ADD_ATTR predicates extend the allowlists, so they are only
+     * asked about names the allowlists do not already settle.
+     */
+    QUnit.test(
+      'ADD_TAGS and ADD_ATTR predicates only see names not already allowed',
+      (assert) => {
+        const seen = [];
+        DOMPurify.sanitize(
+          '<b title="t" data-x="1" aria-label="l" foo="1">x</b><x-y>z</x-y>',
+          {
+            ADD_TAGS: (tag) => {
+              seen.push(tag);
+              return false;
+            },
+            ADD_ATTR: (attr) => {
+              seen.push('@' + attr);
+              return false;
+            },
+          }
+        );
+        assert.deepEqual(seen.sort(), ['@foo', 'x-y']);
+      }
+    );
+
+    /*
+     * Reported by nso731221. With <selectedcontent> allowed and placed before
+     * the selected <option>, removing a wrapper around the option made the
+     * engine copy the option, still unsanitized, into the <selectedcontent>
+     * the walk had already passed. Outside IN_PLACE nothing looked at that
+     * copy again. Every surviving copy now gets its own pass after the walk.
+     */
+    QUnit.test(
+      'allowed <selectedcontent> holds no armed copy made mid-walk',
+      (assert) => {
+        if (typeof window.HTMLSelectedContentElement === 'undefined') {
+          assert.ok(true, 'engine does not implement selectedcontent');
+          return;
+        }
+
+        const dirty =
+          '<select><button><selectedcontent></selectedcontent></button>' +
+          '<foo><option selected><img src=x onerror="alert(1)"></option></foo></select>';
+        const configs = [
+          { ADD_TAGS: ['selectedcontent'] },
+          { ADD_TAGS: (tagName) => tagName === 'selectedcontent' },
+          { ADD_TAGS: ['selectedcontent'], KEEP_CONTENT: false },
+        ];
+        configs.forEach((config) => {
+          const clean = DOMPurify.sanitize(dirty, config);
+          assert.notOk(/onerror/i.test(clean), `string output: ${clean}`);
+        });
+
+        const fragment = DOMPurify.sanitize(`<div>${dirty}</div>`, {
+          ADD_TAGS: ['selectedcontent'],
+          RETURN_DOM_FRAGMENT: true,
+        });
+        assert.notOk(
+          /onerror/i.test(fragment.firstChild.outerHTML),
+          'returned DOM'
+        );
+
+        assert.equal(
+          DOMPurify.sanitize(dirty),
+          '<select><button></button><option selected=""><img src="x"></option></select>',
+          'the default still removes the element'
         );
       }
     );
