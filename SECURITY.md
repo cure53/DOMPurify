@@ -40,8 +40,11 @@ finding is a hardening bug and not a bypass of a guarantee:
   selected `<option>` into it whenever the selection changes, on its own
   schedule and also after the sanitizer has passed the element. DOMPurify
   removes the element by default, and that is the guarantee. When a
-  configuration allows it, the copies are sanitized again after the walk, but
-  what the engine does with this element is new and still changing.
+  configuration allows it, the copies are sanitized again after the walk for
+  string and DOM node input. With `IN_PLACE`, a copy the engine makes during
+  the walk only loses its non-allow-listed attributes: values are not checked
+  and `FORBID_ATTR` is not applied. Do not combine the two for untrusted
+  markup. What the engine does with this element is new and still changing.
 - **`IN_PLACE` with hooks or custom elements that keep changing the tree.**
   DOMPurify fails closed where it can, see the README for the two cases it
   cannot follow.
