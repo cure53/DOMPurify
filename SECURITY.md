@@ -30,10 +30,12 @@ question we ask of any report is **what does the attacker control?**
 Some features are best effort by design. We fix what we can there, but a
 finding is a hardening bug and not a bypass of a guarantee:
 
-- **`SAFE_FOR_TEMPLATES` with DOM node input or `IN_PLACE`.** The mode is
-  guaranteed for string input. A tree the HTML parser did not build can change
-  shape when it is parsed again, and text can join into a template expression
-  at that point.
+- **`SAFE_FOR_TEMPLATES` with DOM node input, `IN_PLACE` or the XHTML
+  parser.** The mode is guaranteed for string input with the default HTML
+  parser. A tree the HTML parser did not build, which includes a string parsed
+  with `PARSER_MEDIA_TYPE: 'application/xhtml+xml'`, can change shape when it
+  is parsed again as HTML, and text can join into a template expression at
+  that point.
 - **`SAFE_FOR_TEMPLATES` and anything but `{{ }}`, `${ }` and `<% %>`.** Other
   template syntaxes and framework directives are not scrubbed.
 - **`<selectedcontent>` allowed through configuration.** The engine copies the

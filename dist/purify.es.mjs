@@ -90,16 +90,9 @@ AsyncGenerator.prototype["function" == typeof Symbol && Symbol.asyncIterator || 
 }, AsyncGenerator.prototype.return = function(e) {
 	return this._invoke("return", e);
 };
-const entries = Object.entries;
-const objectKeys = Object.keys;
-const setPrototypeOf = Object.setPrototypeOf;
-const getPrototypeOf = Object.getPrototypeOf;
-const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
-const freeze = Object.freeze;
-const seal = Object.seal;
-const create = Object.create;
-const apply = Reflect.apply;
-const construct = Reflect.construct;
+const entries = Object.entries, objectKeys = Object.keys, setPrototypeOf = Object.setPrototypeOf, getPrototypeOf = Object.getPrototypeOf, getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const freeze = Object.freeze, seal = Object.seal, create = Object.create;
+const apply = Reflect.apply, construct = Reflect.construct;
 const NODE_TYPE = {
 	element: 1,
 	text: 3,
