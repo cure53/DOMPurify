@@ -40,3 +40,7 @@
 #   eslint 8 pulled glob 7.2.3 via file-entry-cache 6 -> flat-cache 3 ->
 #   rimraf 3; an override moves eslint to file-entry-cache 8 (flat-cache 4,
 #   no rimraf/glob). The only glob left in the tree is 14.0.7.
+#
+# 2026-12: GHSA-wp8c-jm64-5g84 (parse5 >= 7.0.0, < 8.1.1) fixed without a
+#   suppression. purify-edge 0.1.2 pins parse5 8.0.1; a scoped override moves
+#   it to 8.1.1, which jsdom already resolves at the root.

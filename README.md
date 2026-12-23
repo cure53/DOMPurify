@@ -226,9 +226,10 @@ Before you widen the allow-list (`ADD_TAGS`, `ADD_ATTR`, `CUSTOM_ELEMENT_HANDLIN
 // only use this mode if there is really no alternative.
 // attribute names are not scrubbed, and neither are values a hook keeps via
 // forceKeepAttr or writes itself.
-// this is guaranteed for string input. For DOM node input and IN_PLACE it is
+// this is guaranteed for string input with the default HTML parser. For DOM
+// node input, IN_PLACE and PARSER_MEDIA_TYPE 'application/xhtml+xml' it is
 // best effort: a tree the HTML parser did not build can change shape when it
-// is parsed again, and text can join into an expression at that point.
+// is parsed again as HTML, and text can join into an expression at that point.
 const clean = DOMPurify.sanitize(dirty, { SAFE_FOR_TEMPLATES: true });
 
 // change how e.g. comments containing risky HTML characters are treated.
