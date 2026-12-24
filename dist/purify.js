@@ -1973,6 +1973,7 @@
 			});
 		};
 		const TABLE_STRUCTURE = "table,tbody,thead,tfoot,tr,colgroup";
+		const TABLE_PARTS = "caption,col,colgroup,tbody,td,tfoot,th,thead,tr";
 		const TABLE_REORDERING_PARTS = "caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr";
 		const TABLE_CONTENT = addToSet({}, [
 			"caption",
@@ -2023,11 +2024,16 @@
 		* @return true if the parser would reorder table content on a reparse
 		*/
 		const _tablePartReorders = function _tablePartReorders(root) {
-			var _root$querySelectorAl2;
+			var _root$querySelectorAl2, _root$querySelectorAl3;
 			if (PARSER_MEDIA_TYPE === "application/xhtml+xml") return false;
-			const parts = (_root$querySelectorAl2 = root.querySelectorAll) === null || _root$querySelectorAl2 === void 0 ? void 0 : _root$querySelectorAl2.call(root, TABLE_REORDERING_PARTS);
-			if (!parts || parts.length === 0) return false;
+			const bareParts = (_root$querySelectorAl2 = root.querySelectorAll) === null || _root$querySelectorAl2 === void 0 ? void 0 : _root$querySelectorAl2.call(root, TABLE_PARTS);
 			let reorders = false;
+			if (bareParts) arrayForEach(bareParts, (part) => {
+				reorders = reorders || !closest(part, "table");
+			});
+			if (reorders) return true;
+			const parts = (_root$querySelectorAl3 = root.querySelectorAll) === null || _root$querySelectorAl3 === void 0 ? void 0 : _root$querySelectorAl3.call(root, TABLE_REORDERING_PARTS);
+			if (!parts || parts.length === 0) return false;
 			arrayForEach(parts, (part) => {
 				if (reorders) return;
 				const parent = getParentNode(part);
@@ -2494,9 +2500,9 @@
 		* @param root the walk root or a template's content
 		*/
 		const _sanitizeMirrorCopies = function _sanitizeMirrorCopies(root) {
-			var _root$querySelectorAl3;
+			var _root$querySelectorAl4;
 			if (!ALLOWED_TAGS.selectedcontent && !extraTagCheck) return;
-			const mirrors = (_root$querySelectorAl3 = root.querySelectorAll) === null || _root$querySelectorAl3 === void 0 ? void 0 : _root$querySelectorAl3.call(root, "selectedcontent");
+			const mirrors = (_root$querySelectorAl4 = root.querySelectorAll) === null || _root$querySelectorAl4 === void 0 ? void 0 : _root$querySelectorAl4.call(root, "selectedcontent");
 			if (!mirrors || mirrors.length === 0) return;
 			arrayForEach(arraySlice(mirrors), (mirror) => {
 				const iterator = _createNodeIterator(mirror);

@@ -9899,5 +9899,52 @@
         );
       }
     );
+
+    /*
+     * A table part with no <table> above it. Nesting past the parser's depth
+     * limit attaches <x> to the <tr> instead of the <td>; once <x> is removed
+     * its text sits directly in the row. Parsed again, the parser appends
+     * that text to the end of the template content, where the fragments join
+     * behind the cells that separated them.
+     */
+    QUnit.test(
+      'SAFE_FOR_TEMPLATES: text between bare table parts cannot join on a reparse',
+      (assert) => {
+        const marker = /\{\{|\}\}|\$\{|<%|%>/;
+        const payload =
+          '<template><tr>' +
+          '<td><x>{</x></td><td>q</td>' +
+          "<td><x>{$emit.constructor('alert(1)')()}</x></td><td>q</td>" +
+          '<td><x>}</x></td>' +
+          '</tr></template>';
+        const dirty = [];
+        for (let depth = 504; depth <= 512; depth++) {
+          dirty.push('<x>'.repeat(depth) + payload);
+        }
+
+        // Chrome's declarative patching builds the same tree without nesting
+        dirty.push(
+          'z<template for="n"><tr><?marker name="m"><template for="m">' +
+            "{<td>q</td>{$emit.constructor('alert(1)')()}<td>q</td>}" +
+            '</template></tr></template>'
+        );
+
+        dirty.forEach((input) => {
+          const clean = DOMPurify.sanitize(input, { SAFE_FOR_TEMPLATES: true });
+          assert.notOk(marker.test(clean), 'no marker in the output');
+
+          const div = document.createElement('div');
+          div.innerHTML = clean;
+          assert.notOk(marker.test(div.innerHTML), 'none after innerHTML');
+
+          const template = document.createElement('template');
+          template.innerHTML = clean;
+          assert.notOk(
+            marker.test(template.innerHTML),
+            'none when parsed inside a template'
+          );
+        });
+      }
+    );
   };
 });

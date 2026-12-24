@@ -1463,6 +1463,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
   /* Elements that hold table structure, and what the parser lets them hold */
   const TABLE_STRUCTURE = 'table,tbody,thead,tfoot,tr,colgroup';
+  const TABLE_PARTS = 'caption,col,colgroup,tbody,td,tfoot,th,thead,tr';
   const TABLE_REORDERING_PARTS =
     'caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,' +
     'td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,' +
@@ -1544,12 +1545,28 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       return false;
     }
 
+    /* A table part with no table above it. As the child of template content
+       the parser moves text between such parts to the end of the content;
+       anywhere else the same happens once the markup is parsed inside a
+       <template> or a table. The parser itself never leaves a part there:
+       it takes nesting past its depth limit, or markup patched in. */
+    const bareParts = root.querySelectorAll?.(TABLE_PARTS);
+    let reorders = false;
+    if (bareParts) {
+      arrayForEach(bareParts, (part: Element) => {
+        reorders = reorders || !closest(part, 'table');
+      });
+    }
+
+    if (reorders) {
+      return true;
+    }
+
     const parts = root.querySelectorAll?.(TABLE_REORDERING_PARTS);
     if (!parts || parts.length === 0) {
       return false;
     }
 
-    let reorders = false;
     arrayForEach(parts, (part: Element) => {
       if (reorders) {
         return;

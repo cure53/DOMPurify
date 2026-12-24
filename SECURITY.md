@@ -36,6 +36,11 @@ finding is a hardening bug and not a bypass of a guarantee:
   with `PARSER_MEDIA_TYPE: 'application/xhtml+xml'`, can change shape when it
   is parsed again as HTML, and text can join into a template expression at
   that point.
+- **`SAFE_FOR_TEMPLATES` and trees only an engine limit or feature can
+  build.** Markup nested past the parser's depth limit, or patched in by the
+  engine while it parses, produces a tree that ordinary markup cannot, and
+  such a tree can change shape again when the output is parsed. We fix the
+  cases we learn about, but they are hardening bugs.
 - **`SAFE_FOR_TEMPLATES` and anything but `{{ }}`, `${ }` and `<% %>`.** Other
   template syntaxes and framework directives are not scrubbed.
 - **`<selectedcontent>` allowed through configuration.** The engine copies the
