@@ -122,7 +122,7 @@
   "devDependencies": {
     "@babel/core": "^7.29.7",
     "@babel/preset-env": "^7.29.7",
-    "@babel/preset-typescript": "^7.29.7",
+    "@babel/preset-typescript": "^8.1.8",
     "@playwright/test": "^1.66.0",
     "@rollup/plugin-babel": "^7.2.1",
     "@types/estree": "^1.0.9",
