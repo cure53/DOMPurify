@@ -2351,15 +2351,56 @@
       }
     );
 
-    QUnit.test('mXSS probe still removes elements below the body', (assert) => {
+    QUnit.test('element holding only text and a comment is kept', (assert) => {
+      [
+        ['<p><!--x-->&lt;99</p>', '<p>&lt;99</p>'],
+        ['<p>&lt;<!--x-->b</p>', '<p>&lt;b</p>'],
+        ['<p>a<!--x--> &lt;b&gt; <!--y--></p>', '<p>a &lt;b&gt; </p>'],
+        [
+          '<table><tr><td><!--x-->&lt;5 mg<!--y--></td></tr></table>',
+          '<table><tbody><tr><td>&lt;5 mg</td></tr></tbody></table>',
+        ],
+        // The comment itself is still checked
+        ['<p><!--<img src=x onerror=alert(1)>-->&lt;b</p>', '<p>&lt;b</p>'],
+      ].forEach(([dirty, expected]) => {
+        assert.equal(DOMPurify.sanitize(dirty), expected);
+        assert.equal(
+          DOMPurify.sanitize(`<html><body>${dirty}</body></html>`, {
+            WHOLE_DOCUMENT: true,
+          }),
+          `<html><head></head><body>${expected}</body></html>`
+        );
+      });
       assert.equal(
-        DOMPurify.sanitize(
-          '<html><body><p><!-- x -->Reply to &lt;a@b.c&gt;</p></body></html>',
-          { WHOLE_DOCUMENT: true }
-        ),
-        '<html><head></head><body></body></html>'
+        DOMPurify.sanitize('<p><!--x-->&lt;99</p>', { ADD_TAGS: ['#comment'] }),
+        '<p><!--x-->&lt;99</p>'
+      );
+      assert.equal(
+        DOMPurify.sanitize('<p><!--<b>-->&lt;99</p>', {
+          ADD_TAGS: ['#comment'],
+        }),
+        '<p>&lt;99</p>'
       );
     });
+
+    QUnit.test(
+      'comment does not hide unescaped markup from the mXSS probe',
+      (assert) => {
+        const { document } = window;
+        ['</style><img src=x onerror=alert(1)>', '<!--x-->', '<b'].forEach(
+          (text) => {
+            const style = document.createElement('style');
+            style.appendChild(document.createComment('x'));
+            style.appendChild(document.createTextNode(text));
+            style.appendChild(document.createComment('<b'));
+            const div = document.createElement('div');
+            div.appendChild(document.createElement('i'));
+            div.appendChild(style);
+            assert.equal(DOMPurify.sanitize(div), '<div><i></i></div>');
+          }
+        );
+      }
+    );
 
     // =======================================================================
     // Config: RETURN_DOM / RETURN_DOM_FRAGMENT
@@ -6004,16 +6045,13 @@
     );
 
     QUnit.test(
-      'the mXSS probe still removes elements below a body node',
+      'an element holding only text and a comment is kept below a body node',
       (assert) => {
         const body = new window.DOMParser().parseFromString(
           '<p><!-- x -->Reply to &lt;a@b.c&gt;</p>',
           'text/html'
         ).body;
-        assert.equal(DOMPurify.sanitize(body), '');
-        assert.ok(
-          DOMPurify.removed.some((entry) => entry.element.nodeName === 'P')
-        );
+        assert.equal(DOMPurify.sanitize(body), '<p>Reply to &lt;a@b.c&gt;</p>');
       }
     );
 

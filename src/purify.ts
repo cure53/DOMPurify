@@ -1816,6 +1816,32 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
+   * Whether the innerHTML of an element without element children holds markup
+   * that its comments do not account for. Each comment serializes as
+   * `<!--data-->`, so its matches are counted and set off against the total. A
+   * match can't span the edge of a comment: that would need a `<` in front of
+   * the comment's own `<`, or after its `>`.
+   *
+   * @param element the element to inspect
+   * @return true if markup is left without the comments
+   */
+  const _hasMarkupOutsideComments = function (element: any): boolean {
+    const countMarkup = (html: string): number =>
+      (stringMatch(html, EXPRESSIONS.ELEMENT_MARKUP_PROBE) || []).length;
+
+    let markup = countMarkup(element.innerHTML);
+    if (markup > 0) {
+      arrayForEach(arraySlice(getChildNodes(element)), (child: Node) => {
+        if (_readNodeType(child) === NODE_TYPE.comment) {
+          markup -= countMarkup(`<!--${(child as Comment).data}-->`);
+        }
+      });
+    }
+
+    return markup > 0;
+  };
+
+  /**
    * Structural-threat checks that condemn a node regardless of the
    * allowlists: mXSS via namespace confusion, risky CSS construction,
    * processing instructions, markup-bearing comments. Pure predicate;
@@ -1843,7 +1869,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       currentNode.hasChildNodes() &&
       !_isNode(currentNode.firstElementChild) &&
       regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.textContent) &&
-      regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.innerHTML)
+      _hasMarkupOutsideComments(currentNode)
     ) {
       return true;
     }

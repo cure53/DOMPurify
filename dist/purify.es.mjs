@@ -2162,6 +2162,24 @@ function createDOMPurify() {
 		return literal && typeof currentNode.textContent === "string" && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent);
 	};
 	/**
+	* Whether the innerHTML of an element without element children holds markup
+	* that its comments do not account for. Each comment serializes as
+	* `<!--data-->`, so its matches are counted and set off against the total. A
+	* match can't span the edge of a comment: that would need a `<` in front of
+	* the comment's own `<`, or after its `>`.
+	*
+	* @param element the element to inspect
+	* @return true if markup is left without the comments
+	*/
+	const _hasMarkupOutsideComments = function _hasMarkupOutsideComments(element) {
+		const countMarkup = (html) => (stringMatch(html, ELEMENT_MARKUP_PROBE) || []).length;
+		let markup = countMarkup(element.innerHTML);
+		if (markup > 0) arrayForEach(arraySlice(getChildNodes(element)), (child) => {
+			if (_readNodeType(child) === NODE_TYPE.comment) markup -= countMarkup("<!--".concat(child.data, "-->"));
+		});
+		return markup > 0;
+	};
+	/**
 	* Structural-threat checks that condemn a node regardless of the
 	* allowlists: mXSS via namespace confusion, risky CSS construction,
 	* processing instructions, markup-bearing comments. Pure predicate;
@@ -2174,7 +2192,7 @@ function createDOMPurify() {
 	* @return true if the node must be removed
 	*/
 	const _isUnsafeNode = function _isUnsafeNode(currentNode, tagName, nodeType, root) {
-		if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
+		if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && _hasMarkupOutsideComments(currentNode)) return true;
 		if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && _isMalformedElement(currentNode, tagName)) return true;
 		if (nodeType === NODE_TYPE.processingInstruction) return true;
 		if (SAFE_FOR_XML && nodeType === NODE_TYPE.comment && regExpTest(COMMENT_UNSAFE, currentNode.data)) return true;
