@@ -265,6 +265,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   const getParentNode = lookupGetter(ElementPrototype, 'parentNode');
   const getShadowRoot = lookupGetter(ElementPrototype, 'shadowRoot');
   const getAttributes = lookupGetter(ElementPrototype, 'attributes');
+  const getLocalName = lookupGetter(ElementPrototype, 'localName');
   const getNodeType =
     Node && Node.prototype ? lookupGetter(Node.prototype, 'nodeType') : null;
   const getNodeName =
@@ -402,7 +403,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     createDocumentFragment,
     getElementsByTagName,
   } = document;
-  const { importNode } = originalDocument;
+  const { importNode, createElementNS } = originalDocument;
 
   let hooks = _createHooksMap();
 
@@ -1816,29 +1817,55 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
-   * Whether the innerHTML of an element without element children holds markup
-   * that its comments do not account for. Each comment serializes as
-   * `<!--data-->`, so its matches are counted and set off against the total. A
-   * match can't span the edge of a comment: that would need a `<` in front of
-   * the comment's own `<`, or after its `>`.
+   * Whether an element that fails the markup probe still fails it without its
+   * comments, which always serialize as markup. The other children are cloned
+   * into an empty element of the same name, so the engine's own serializer
+   * decides. That element is
+   *  - created and not cloned: with IN_PLACE a copied src and onerror would
+   *    load and fire on the clone, which is never sanitized;
+   *  - created in the same document: noscript text serializes unescaped only
+   *    where scripting is enabled.
+   * Element children are never copied, for the first reason: a form can hide
+   * them from the caller by clobbering firstElementChild.
    *
-   * @param element the element to inspect
-   * @return true if markup is left without the comments
+   * @param element an element that fails the probe
+   * @return true if it fails without the comments too
    */
-  const _hasMarkupOutsideComments = function (element: any): boolean {
-    const countMarkup = (html: string): number =>
-      (stringMatch(html, EXPRESSIONS.ELEMENT_MARKUP_PROBE) || []).length;
+  const _failsProbeWithoutComments = function (element: any): boolean {
+    const others: Node[] = [];
+    let hasComment = false;
+    let hasElement = false;
+    arrayForEach(arraySlice(getChildNodes(element)), (child: Node) => {
+      const childType = _readNodeType(child);
+      if (childType === NODE_TYPE.comment) {
+        hasComment = true;
+      } else if (childType === NODE_TYPE.element) {
+        hasElement = true;
+      } else {
+        arrayPush(others, child);
+      }
+    });
 
-    let markup = countMarkup(element.innerHTML);
-    if (markup > 0) {
-      arrayForEach(arraySlice(getChildNodes(element)), (child: Node) => {
-        if (_readNodeType(child) === NODE_TYPE.comment) {
-          markup -= countMarkup(`<!--${(child as Comment).data}-->`);
-        }
-      });
+    if (!hasComment || hasElement) {
+      return true;
     }
 
-    return markup > 0;
+    try {
+      const copy = createElementNS.call(
+        getOwnerDocument(element),
+        _readNamespaceURI(element),
+        getLocalName(element)
+      );
+      arrayForEach(others, (child: Node) => {
+        // eslint-disable-next-line unicorn/prefer-dom-node-append
+        copy.appendChild(child.cloneNode());
+      });
+
+      return regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, copy.innerHTML);
+    } catch (_) {
+      /* The parser accepts names that createElementNS() may reject */
+      return true;
+    }
   };
 
   /**
@@ -1869,7 +1896,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       currentNode.hasChildNodes() &&
       !_isNode(currentNode.firstElementChild) &&
       regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.textContent) &&
-      _hasMarkupOutsideComments(currentNode)
+      regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.innerHTML) &&
+      _failsProbeWithoutComments(currentNode)
     ) {
       return true;
     }

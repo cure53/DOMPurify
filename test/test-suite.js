@@ -2387,18 +2387,180 @@
       'comment does not hide unescaped markup from the mXSS probe',
       (assert) => {
         const { document } = window;
-        ['</style><img src=x onerror=alert(1)>', '<!--x-->', '<b'].forEach(
-          (text) => {
-            const style = document.createElement('style');
-            style.appendChild(document.createComment('x'));
-            style.appendChild(document.createTextNode(text));
-            style.appendChild(document.createComment('<b'));
+        ['style', 'xmp'].forEach((tag) => {
+          [
+            `</${tag}><img src=x onerror=alert(1)>`,
+            '</style>',
+            '<!--',
+            '<!--x-->',
+            '<b',
+          ].forEach((text) => {
+            const element = document.createElement(tag);
+            element.appendChild(document.createComment('x'));
+            element.appendChild(document.createTextNode(text));
+            element.appendChild(document.createComment('<b'));
             const div = document.createElement('div');
             div.appendChild(document.createElement('i'));
-            div.appendChild(style);
-            assert.equal(DOMPurify.sanitize(div), '<div><i></i></div>');
-          }
+            div.appendChild(element);
+            assert.equal(
+              DOMPurify.sanitize(div, { ADD_TAGS: [tag, '#comment'] }),
+              '<div><i></i></div>',
+              `${tag}: ${text}`
+            );
+          });
+        });
+      }
+    );
+
+    QUnit.test('comments do not let known mXSS vectors through', (assert) => {
+      const { document } = window;
+      const comment = '<!--x-->';
+      [
+        [
+          '<listing>',
+          '&lt;img onerror="alert(1);//" ',
+          'src=x&gt;',
+          '<t t></listing>',
+        ],
+        [
+          '<svg></p><title>',
+          '<template><style>',
+          '',
+          '</title><img src=x onerror=alert(1)>',
+        ],
+      ].forEach(([open, first, second, close]) => {
+        [
+          open + first + second + close,
+          open + comment + first + second + close,
+          open + first + comment + second + close,
+          open + first + second + comment + close,
+          open + comment + first + comment + second + comment + close,
+        ].forEach((dirty) => {
+          [
+            {},
+            { ADD_TAGS: ['#comment'] },
+            { ADD_TAGS: ['#comment', 'listing', 't', 'template'] },
+          ].forEach((config) => {
+            // Parsed twice, as a mutation would show in the second pass
+            const div = document.implementation
+              .createHTMLDocument('')
+              .createElement('div');
+            div.innerHTML = DOMPurify.sanitize(dirty, config);
+            div.innerHTML = String(div.innerHTML);
+            assert.equal(
+              div.querySelectorAll('[onerror]').length,
+              0,
+              `${dirty} -> ${div.innerHTML}`
+            );
+          });
+        });
+      });
+    });
+
+    QUnit.test(
+      'template with direct text and comment children has its content sanitized',
+      (assert) => {
+        const { document } = window;
+        const template = document.createElement('template');
+        template.innerHTML = '<b>ok</b><img src=x onerror=alert(1)>';
+        template.appendChild(document.createComment('x'));
+        template.appendChild(
+          document.createTextNode('<img src=x onerror=alert(2)>')
         );
+        const div = document.createElement('div');
+        div.appendChild(document.createElement('i'));
+        div.appendChild(template);
+        const clean = DOMPurify.sanitize(div, { ADD_TAGS: ['#comment'] });
+        assert.equal(
+          clean,
+          '<div><i></i><template><b>ok</b><img src="x"></template></div>'
+        );
+      }
+    );
+
+    QUnit.test('allowed comment inside title and textarea', (assert) => {
+      const { document } = window;
+      ['title', 'textarea'].forEach((tag) => {
+        const config = { ADD_TAGS: [tag, '#comment'] };
+        // The parser reads it as text, which serializes escaped
+        assert.equal(
+          DOMPurify.sanitize(`<i></i><${tag}><!--x-->&lt;b</${tag}>`, config),
+          `<i></i><${tag}>&lt;!--x--&gt;&lt;b</${tag}>`
+        );
+        // A comment node in there exists only in trees built through the DOM
+        const element = document.createElement(tag);
+        element.appendChild(document.createComment('x'));
+        element.appendChild(document.createTextNode('<b'));
+        const div = document.createElement('div');
+        div.appendChild(element);
+        assert.equal(
+          DOMPurify.sanitize(div, config),
+          `<div><${tag}><!--x-->&lt;b</${tag}></div>`
+        );
+        element.insertBefore(
+          document.createComment(`</${tag}><img src=x onerror=alert(1)>`),
+          element.firstChild
+        );
+        assert.notOk(/onerror/.test(DOMPurify.sanitize(div, config)));
+      });
+    });
+
+    QUnit.test(
+      'IN_PLACE leaves no armed copy of an element holding a comment',
+      (assert) => {
+        const { document } = window;
+        const done = assert.async();
+        window.probeCopyFired = false;
+        const div = document.createElement('div');
+        div.innerHTML =
+          '<video src="data:," onerror="window.probeCopyFired = true">' +
+          '<!--x-->&lt;b</video>';
+        DOMPurify.sanitize(div, { IN_PLACE: true });
+        assert.equal(div.innerHTML, '<video src="data:,">&lt;b</video>');
+        setTimeout(() => {
+          assert.notOk(window.probeCopyFired);
+          delete window.probeCopyFired;
+          done();
+        }, 200);
+      }
+    );
+
+    QUnit.test(
+      'IN_PLACE copies no element out of a form clobbering firstElementChild',
+      (assert) => {
+        const { document } = window;
+        const done = assert.async();
+        window.probeCopyFired = false;
+        const div = document.createElement('div');
+        div.innerHTML =
+          '<form><!--x-->&lt;b<input name="firstElementChild">' +
+          '<input name="firstElementChild">' +
+          '<img src="data:," onerror="window.probeCopyFired = true"></form>';
+        DOMPurify.sanitize(div, { IN_PLACE: true });
+        assert.notOk(/onerror/.test(div.innerHTML));
+        setTimeout(() => {
+          assert.notOk(window.probeCopyFired);
+          delete window.probeCopyFired;
+          done();
+        }, 200);
+      }
+    );
+
+    QUnit.test(
+      'unescaped markup in noscript is found next to a comment IN_PLACE',
+      (assert) => {
+        const { document } = window;
+        const noscript = document.createElement('noscript');
+        noscript.appendChild(document.createComment('x'));
+        noscript.appendChild(document.createTextNode('<b'));
+        const div = document.createElement('div');
+        div.appendChild(noscript);
+        const raw = noscript.innerHTML === '<!--x--><b';
+        DOMPurify.sanitize(div, {
+          IN_PLACE: true,
+          ADD_TAGS: ['noscript', '#comment'],
+        });
+        assert.equal(div.querySelectorAll('noscript').length, raw ? 0 : 1);
       }
     );
 
