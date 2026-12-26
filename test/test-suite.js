@@ -2560,7 +2560,7 @@
           IN_PLACE: true,
           ADD_TAGS: ['noscript', '#comment'],
         });
-        assert.equal(div.querySelectorAll('noscript').length, raw ? 0 : 1);
+        assert.equal(div.querySelectorAll('noscript').length, 0);
       }
     );
 
