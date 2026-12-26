@@ -265,6 +265,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   const getParentNode = lookupGetter(ElementPrototype, 'parentNode');
   const getShadowRoot = lookupGetter(ElementPrototype, 'shadowRoot');
   const getAttributes = lookupGetter(ElementPrototype, 'attributes');
+  const getLocalName = lookupGetter(ElementPrototype, 'localName');
   const getNodeType =
     Node && Node.prototype ? lookupGetter(Node.prototype, 'nodeType') : null;
   const getNodeName =
@@ -402,7 +403,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     createDocumentFragment,
     getElementsByTagName,
   } = document;
-  const { importNode } = originalDocument;
+  const { importNode, createElementNS } = originalDocument;
 
   let hooks = _createHooksMap();
 
@@ -1816,6 +1817,58 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
+   * Whether an element that fails the markup probe still fails it without its
+   * comments, which always serialize as markup. The other children are cloned
+   * into an empty element of the same name, so the engine's own serializer
+   * decides. That element is
+   *  - created and not cloned: with IN_PLACE a copied src and onerror would
+   *    load and fire on the clone, which is never sanitized;
+   *  - created in the same document: noscript text serializes unescaped only
+   *    where scripting is enabled.
+   * Element children are never copied, for the first reason: a form can hide
+   * them from the caller by clobbering firstElementChild.
+   *
+   * @param element an element that fails the probe
+   * @return true if it fails without the comments too
+   */
+  const _failsProbeWithoutComments = function (element: any): boolean {
+    const others: Node[] = [];
+    let hasComment = false;
+    let hasElement = false;
+    arrayForEach(arraySlice(getChildNodes(element)), (child: Node) => {
+      const childType = _readNodeType(child);
+      if (childType === NODE_TYPE.comment) {
+        hasComment = true;
+      } else if (childType === NODE_TYPE.element) {
+        hasElement = true;
+      } else {
+        arrayPush(others, child);
+      }
+    });
+
+    if (!hasComment || hasElement) {
+      return true;
+    }
+
+    try {
+      const copy = createElementNS.call(
+        getOwnerDocument(element),
+        _readNamespaceURI(element),
+        getLocalName(element)
+      );
+      arrayForEach(others, (child: Node) => {
+        // eslint-disable-next-line unicorn/prefer-dom-node-append
+        copy.appendChild(child.cloneNode());
+      });
+
+      return regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, copy.innerHTML);
+    } catch (_) {
+      /* The parser accepts names that createElementNS() may reject */
+      return true;
+    }
+  };
+
+  /**
    * Structural-threat checks that condemn a node regardless of the
    * allowlists: mXSS via namespace confusion, risky CSS construction,
    * processing instructions, markup-bearing comments. Pure predicate;
@@ -1843,7 +1896,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       currentNode.hasChildNodes() &&
       !_isNode(currentNode.firstElementChild) &&
       regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.textContent) &&
-      regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.innerHTML)
+      regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.innerHTML) &&
+      _failsProbeWithoutComments(currentNode)
     ) {
       return true;
     }

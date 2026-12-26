@@ -1388,6 +1388,7 @@
 		const getParentNode = lookupGetter(ElementPrototype, "parentNode");
 		const getShadowRoot = lookupGetter(ElementPrototype, "shadowRoot");
 		const getAttributes = lookupGetter(ElementPrototype, "attributes");
+		const getLocalName = lookupGetter(ElementPrototype, "localName");
 		const getNodeType = Node && Node.prototype ? lookupGetter(Node.prototype, "nodeType") : null;
 		const getNodeName = Node && Node.prototype ? lookupGetter(Node.prototype, "nodeName") : null;
 		const getOwnerDocument = Node && Node.prototype ? lookupGetter(Node.prototype, "ownerDocument") : null;
@@ -1444,7 +1445,7 @@
 			return defaultTrustedTypesPolicy;
 		};
 		const _document = document, implementation = _document.implementation, createNodeIterator = _document.createNodeIterator, createDocumentFragment = _document.createDocumentFragment, getElementsByTagName = _document.getElementsByTagName;
-		const importNode = originalDocument.importNode;
+		const importNode = originalDocument.importNode, createElementNS = originalDocument.createElementNS;
 		let hooks = _createHooksMap();
 		/**
 		* Expose whether this browser supports running the full DOMPurify.
@@ -2166,6 +2167,42 @@
 			return literal && typeof currentNode.textContent === "string" && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent);
 		};
 		/**
+		* Whether an element that fails the markup probe still fails it without its
+		* comments, which always serialize as markup. The other children are cloned
+		* into an empty element of the same name, so the engine's own serializer
+		* decides. That element is
+		*  - created and not cloned: with IN_PLACE a copied src and onerror would
+		*    load and fire on the clone, which is never sanitized;
+		*  - created in the same document: noscript text serializes unescaped only
+		*    where scripting is enabled.
+		* Element children are never copied, for the first reason: a form can hide
+		* them from the caller by clobbering firstElementChild.
+		*
+		* @param element an element that fails the probe
+		* @return true if it fails without the comments too
+		*/
+		const _failsProbeWithoutComments = function _failsProbeWithoutComments(element) {
+			const others = [];
+			let hasComment = false;
+			let hasElement = false;
+			arrayForEach(arraySlice(getChildNodes(element)), (child) => {
+				const childType = _readNodeType(child);
+				if (childType === NODE_TYPE.comment) hasComment = true;
+				else if (childType === NODE_TYPE.element) hasElement = true;
+				else arrayPush(others, child);
+			});
+			if (!hasComment || hasElement) return true;
+			try {
+				const copy = createElementNS.call(getOwnerDocument(element), _readNamespaceURI(element), getLocalName(element));
+				arrayForEach(others, (child) => {
+					copy.appendChild(child.cloneNode());
+				});
+				return regExpTest(ELEMENT_MARKUP_PROBE, copy.innerHTML);
+			} catch (_) {
+				return true;
+			}
+		};
+		/**
 		* Structural-threat checks that condemn a node regardless of the
 		* allowlists: mXSS via namespace confusion, risky CSS construction,
 		* processing instructions, markup-bearing comments. Pure predicate;
@@ -2178,7 +2215,7 @@
 		* @return true if the node must be removed
 		*/
 		const _isUnsafeNode = function _isUnsafeNode(currentNode, tagName, nodeType, root) {
-			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
+			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML) && _failsProbeWithoutComments(currentNode)) return true;
 			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && _isMalformedElement(currentNode, tagName)) return true;
 			if (nodeType === NODE_TYPE.processingInstruction) return true;
 			if (SAFE_FOR_XML && nodeType === NODE_TYPE.comment && regExpTest(COMMENT_UNSAFE, currentNode.data)) return true;
