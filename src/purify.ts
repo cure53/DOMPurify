@@ -190,9 +190,12 @@ const _resolveSetOption = function (
     base?: Record<string, boolean>;
   }
 ): Record<string, boolean> {
+  /* Own property only, a polluted Object.prototype.base must not seed the set */
+  const base = objectHasOwnProperty(options, 'base') ? options.base : null;
+
   return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key])
     ? addToSet(
-        options.base ? cloneSet(options.base) : {},
+        base ? cloneSet(base) : {},
         cfg[key] as readonly unknown[],
         options.transform
       )
@@ -259,6 +262,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     ElementPrototype,
     'removeAttributeNode'
   );
+  const getAttributeNode = lookupGetter(ElementPrototype, 'getAttributeNode');
   const getNextSibling = lookupGetter(ElementPrototype, 'nextSibling');
   const closest = lookupGetter(ElementPrototype, 'closest');
   const getChildNodes = lookupGetter(ElementPrototype, 'childNodes');
@@ -1936,15 +1940,17 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       const childNodes = getChildNodes(currentNode);
 
       if (childNodes && parentNode && currentNode !== root) {
-        const childCount = childNodes.length;
-
         /* Move the children up rather than cloning them: linear for nested
            disallowed elements, and a child with a queued event (a loading
            image) gets sanitized instead of staying detached and armed. The
            walk root's children stay in it, as the result is serialized from
-           inside the root. Tail to head, as childNodes is live. */
-        for (let i = childCount - 1; i >= 0; --i) {
-          parentNode.insertBefore(childNodes[i], getNextSibling(currentNode));
+           inside the root. The live list is copied once: jsdom and WebKit
+           rebuild it on every read after a move, which is quadratic for an
+           element with many children. */
+        const children = arraySlice(childNodes);
+
+        for (let i = children.length - 1; i >= 0; --i) {
+          parentNode.insertBefore(children[i], getNextSibling(currentNode));
         }
       }
     }
@@ -2429,9 +2435,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       let value = name === 'value' ? initValue : stringTrim(initValue);
 
       /* Set when this attribute pushed a DOMPurify.removed record that the
-         write-back below takes off again. Only the SANITIZE_NAMED_PROPS
-         remove-and-recreate does; any other write-back must not pop, or it
-         would drop an unrelated removal record. */
+         write-back below takes off again. Only a remove-and-recreate does
+         (SANITIZE_NAMED_PROPS, or a write that would miss the attribute);
+         any other write-back must not pop, or it would drop an unrelated
+         removal record. */
       let recreatedNamedProp = false;
 
       /* Execute a hook if present */
@@ -2503,6 +2510,18 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
       /* Handle invalid data-* attribute set by try-catching it */
       if (value !== initValue) {
+        /* The write goes by name. In an HTML document setAttribute()
+           lowercases it, misses a case-preserved name such as HREF and adds
+           a second attribute. The original goes first then. */
+        if (
+          !recreatedNamedProp &&
+          !namespaceURI &&
+          getAttributeNode(currentNode, name) !== attr
+        ) {
+          _removeAttribute(name, currentNode, attr);
+          recreatedNamedProp = true;
+        }
+
         const cleanWrite = _setAttributeValue(
           currentNode,
           name,

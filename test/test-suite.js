@@ -162,6 +162,29 @@
     QUnit.module('Config — KEEP_CONTENT, ALLOWED_TAGS, ALLOWED_ATTR');
 
     QUnit.test(
+      'KEEP_CONTENT keeps many children of a removed element in order',
+      (assert) => {
+        // The children are moved from a copy of the child list. Reading the
+        // live list after every move was quadratic on jsdom and WebKit
+        // (GHSA-hj5m-49xm-fr7v).
+        const count = 3000;
+        let dirty = '<x>';
+        let expected = '';
+        for (let i = 0; i < count; i++) {
+          dirty += '<i>' + i + '</i>';
+          expected += '<i>' + i + '</i>';
+        }
+
+        assert.equal(DOMPurify.sanitize(dirty + '</x>tail'), expected + 'tail');
+
+        const root = document.createElement('div');
+        root.innerHTML = '<b>head</b>' + dirty + '</x>';
+        DOMPurify.sanitize(root, { IN_PLACE: true });
+        assert.equal(root.innerHTML, '<b>head</b>' + expected);
+      }
+    );
+
+    QUnit.test(
       'KEEP_CONTENT=false drops content of stripped tags',
       (assert) => {
         assert.equal(
@@ -225,6 +248,47 @@
           }),
           '<input>'
         );
+      }
+    );
+
+    // Reads that fell through to a polluted Object.prototype
+    // (GHSA-jjh2-wf8h-9r64).
+    QUnit.test(
+      'polluted Object.prototype.base does not widen ALLOWED_TAGS or ALLOWED_ATTR',
+      (assert) => {
+        const dirty = '<img src=x onerror=alert(1)><b title="t">ok</b>';
+        const config = { ALLOWED_TAGS: ['b'], ALLOWED_ATTR: ['title'] };
+        let clean;
+        // eslint-disable-next-line no-extend-native
+        Object.prototype.base = { img: true, src: true, onerror: true };
+        try {
+          clean = DOMPurify.sanitize(dirty, config);
+        } finally {
+          delete Object.prototype.base;
+        }
+
+        assert.equal(clean, '<b title="t">ok</b>');
+      }
+    );
+
+    QUnit.test(
+      'polluted Object.prototype.element does not break IN_PLACE',
+      (assert) => {
+        const root = document.createElement('div');
+        root.innerHTML = '<b onclick="alert(1)">x</b>';
+        let error = null;
+        // eslint-disable-next-line no-extend-native
+        Object.prototype.element = 1;
+        try {
+          DOMPurify.sanitize(root, { IN_PLACE: true });
+        } catch (e) {
+          error = e;
+        } finally {
+          delete Object.prototype.element;
+        }
+
+        assert.equal(error, null);
+        assert.equal(root.innerHTML, '<b>x</b>');
       }
     );
 
@@ -2606,6 +2670,57 @@
           root.querySelector('svg'),
           'a parent posing as <mtext> does not admit an SVG child'
         );
+      }
+    );
+
+    // A changed value is written back by name. In an HTML document that
+    // misses a case-preserved name and used to leave the original in place
+    // next to a lowercase copy (GHSA-rx95-p69q-c54q).
+    QUnit.test(
+      'changed value of a case-preserved attribute replaces the original',
+      (assert) => {
+        const parse = (body) =>
+          new window.DOMParser().parseFromString(
+            '<div xmlns="http://www.w3.org/1999/xhtml">' + body + '</div>',
+            'application/xhtml+xml'
+          ).documentElement;
+        const reparse = (html) => {
+          const host = document.createElement('div');
+          host.innerHTML = html;
+          return host.querySelector('a');
+        };
+
+        const purify = DOMPurify(window);
+        purify.addHook('uponSanitizeAttribute', (_node, hookEvent) => {
+          if (
+            hookEvent.attrName === 'href' &&
+            /^javascript:/i.test(hookEvent.attrValue)
+          ) {
+            hookEvent.attrValue = '#blocked';
+          }
+        });
+        let clean = purify.sanitize(
+          parse('<a HREF="javascript:alert(1)">x</a>')
+        );
+        assert.notOk(/javascript:/i.test(clean), 'hook rewrite: ' + clean);
+        assert.equal(reparse(clean).getAttribute('href'), '#blocked');
+        assert.equal(reparse(clean).attributes.length, 1);
+        assert.equal(purify.removed.length, 0, 'no removal recorded');
+
+        clean = purify.sanitize(
+          parse('<a HREF="javascript:alert(1)" href="https://a.test/">x</a>')
+        );
+        assert.notOk(/javascript:/i.test(clean), 'both spellings: ' + clean);
+        assert.equal(reparse(clean).attributes.length, 1);
+
+        clean = DOMPurify.sanitize(parse('<a TITLE="{{1+1}}">x</a>'), {
+          SAFE_FOR_TEMPLATES: true,
+        });
+        assert.notOk(/\{\{/.test(clean), 'template scrub: ' + clean);
+
+        clean = DOMPurify.sanitize(parse('<a HREF=" https://a.test/ ">x</a>'));
+        assert.equal(reparse(clean).attributes.length, 1, 'trim: ' + clean);
+        assert.equal(reparse(clean).getAttribute('href'), 'https://a.test/');
       }
     );
 

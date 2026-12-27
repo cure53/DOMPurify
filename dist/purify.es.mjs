@@ -1136,9 +1136,10 @@ function createInPlaceSanitizer(env) {
 	const neutralizeDiscarded = function neutralizeDiscarded(root, before) {
 		let rootRemoved = false;
 		arrayForEach(getRemoved(), (entry) => {
-			if (entry.element) {
-				rootRemoved = rootRemoved || entry.element === root;
-				neutralizeSubtree(entry.element);
+			if (objectHasOwnProperty(entry, "element")) {
+				const element = entry.element;
+				rootRemoved = rootRemoved || element === root;
+				neutralizeSubtree(element);
 			}
 		});
 		neutralizeEscapedElements(root, before);
@@ -1349,7 +1350,8 @@ const _createHooksMap = function _createHooksMap() {
 * @returns a fresh set built from cfg[key], or the fallback
 */
 const _resolveSetOption = function _resolveSetOption(cfg, key, fallback, options) {
-	return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key]) ? addToSet(options.base ? cloneSet(options.base) : {}, cfg[key], options.transform) : fallback;
+	const base = objectHasOwnProperty(options, "base") ? options.base : null;
+	return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key]) ? addToSet(base ? cloneSet(base) : {}, cfg[key], options.transform) : fallback;
 };
 /**
 * Resolve an object-valued configuration option.
@@ -1378,6 +1380,7 @@ function createDOMPurify() {
 	const ElementPrototype = Element.prototype;
 	const removeChild = lookupGetter(ElementPrototype, "removeChild");
 	const removeAttributeNode = lookupGetter(ElementPrototype, "removeAttributeNode");
+	const getAttributeNode = lookupGetter(ElementPrototype, "getAttributeNode");
 	const getNextSibling = lookupGetter(ElementPrototype, "nextSibling");
 	const closest = lookupGetter(ElementPrototype, "closest");
 	const getChildNodes = lookupGetter(ElementPrototype, "childNodes");
@@ -2215,8 +2218,8 @@ function createDOMPurify() {
 			const parentNode = getParentNode(currentNode);
 			const childNodes = getChildNodes(currentNode);
 			if (childNodes && parentNode && currentNode !== root) {
-				const childCount = childNodes.length;
-				for (let i = childCount - 1; i >= 0; --i) parentNode.insertBefore(childNodes[i], getNextSibling(currentNode));
+				const children = arraySlice(childNodes);
+				for (let i = children.length - 1; i >= 0; --i) parentNode.insertBefore(children[i], getNextSibling(currentNode));
 			}
 		}
 		_forceRemove(currentNode);
@@ -2466,6 +2469,10 @@ function createDOMPurify() {
 			}
 			value = _applyTrustedTypesToAttribute(lcTag, lcName, namespaceURI, value);
 			if (value !== initValue) {
+				if (!recreatedNamedProp && !namespaceURI && getAttributeNode(currentNode, name) !== attr) {
+					_removeAttribute(name, currentNode, attr);
+					recreatedNamedProp = true;
+				}
 				if (_setAttributeValue(currentNode, name, namespaceURI, value) && recreatedNamedProp) arrayPop(DOMPurify.removed);
 			}
 		}
