@@ -131,7 +131,7 @@
     "cross-env": "^10.1.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-prettier": "^5.5.7",
-    "fast-check": "^4.10.1",
+    "fast-check": "^5.0.1",
     "happy-dom": "^21.0.1",
     "husky": "^9.1.0",
     "jquery": "^3.6.0",
