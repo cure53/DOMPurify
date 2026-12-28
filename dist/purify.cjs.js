@@ -2654,7 +2654,14 @@ function createDOMPurify() {
 			const nn = _readNodeName(dirty);
 			if (typeof nn === "string") {
 				const tagName = transformCaseFunc(nn);
-				if (!ALLOWED_TAGS[tagName] || FORBID_TAGS[tagName]) {
+				let tagAllowed = Boolean(ALLOWED_TAGS[tagName]) && !FORBID_TAGS[tagName];
+				if (!tagAllowed && !FORBID_TAGS[tagName]) try {
+					tagAllowed = Boolean(extraTagCheck && extraTagCheck(tagName)) || _isBasicCustomElement(tagName) && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.tagNameCheck, tagName);
+				} catch (error) {
+					inPlaceTree.failClosed(dirty, inPlaceNodes);
+					throw error;
+				}
+				if (!tagAllowed) {
 					inPlaceTree.failClosed(dirty, inPlaceNodes);
 					throw typeErrorCreate("root node is forbidden and cannot be sanitized in-place");
 				}

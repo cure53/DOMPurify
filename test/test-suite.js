@@ -4381,6 +4381,38 @@
     );
 
     QUnit.test(
+      'IN_PLACE: a root allowed by ADD_TAGS predicate or CUSTOM_ELEMENT_HANDLING is kept',
+      (assert) => {
+        const byPredicate = document.createElement('my-widget');
+        byPredicate.innerHTML = '<img onerror="alert(1)">ok';
+        const ret = DOMPurify.sanitize(byPredicate, {
+          IN_PLACE: true,
+          ADD_TAGS: (tagName) => tagName === 'my-widget',
+        });
+        assert.strictEqual(ret, byPredicate, 'predicate: same node returned');
+        assert.equal(
+          byPredicate.innerHTML,
+          '<img>ok',
+          'predicate: root kept and children sanitized'
+        );
+
+        const byHandling = document.createElement('x-card');
+        byHandling.setAttribute('data-ok', '1');
+        byHandling.setAttribute('onclick', 'alert(1)');
+        byHandling.innerHTML = '<img onerror="alert(2)">ok';
+        DOMPurify.sanitize(byHandling, {
+          IN_PLACE: true,
+          CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^x-/ },
+        });
+        assert.equal(
+          byHandling.outerHTML,
+          '<x-card data-ok="1"><img>ok</x-card>',
+          'custom element handling: root kept and attributes sanitized'
+        );
+      }
+    );
+
+    QUnit.test(
       'IN_PLACE: a tree that keeps changing behind the walker fails closed',
       (assert) => {
         // A hook that, for every node it sees, moves one node it has not seen
