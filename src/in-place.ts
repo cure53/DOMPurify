@@ -27,7 +27,10 @@ type Getter = (thisArg: any, ...args: any[]) => any;
  */
 export interface InPlaceEnvironment {
   getAttributes: Getter;
+  getAttributeNode: (element: Element, name: string) => Attr | null;
   getChildNodes: Getter;
+  getLastChild: Getter;
+  getPreviousSibling: Getter;
   getParentNode: Getter;
   getShadowRoot: Getter;
   removeChild: Getter;
@@ -66,7 +69,10 @@ export interface InPlaceTracking {
 export function createInPlaceSanitizer(env: InPlaceEnvironment) {
   const {
     getAttributes,
+    getAttributeNode,
     getChildNodes,
+    getLastChild,
+    getPreviousSibling,
     getParentNode,
     getShadowRoot,
     removeChild,
@@ -140,11 +146,12 @@ export function createInPlaceSanitizer(env: InPlaceEnvironment) {
         }
       }
 
-      const childNodes = getChildNodes(node);
-      if (childNodes) {
-        for (let i = childNodes.length - 1; i >= 0; --i) {
-          stack.push(childNodes[i]);
-        }
+      /* Over the sibling links, last child first: no childNodes list is
+         built, which is the slow part of a walk on jsdom */
+      let child = getLastChild(node);
+      while (child) {
+        stack.push(child);
+        child = getPreviousSibling(child);
       }
     }
   };
@@ -508,24 +515,21 @@ export function createInPlaceSanitizer(env: InPlaceEnvironment) {
         return false;
       }
 
-      // Linkage attributes
+      // Linkage attributes, through the cached lookup: a form child named
+      // "hasAttribute" cannot hide them
       if (nodeType === NODE_TYPE.element) {
         const element = node as Element;
-        const lcTag = transformCase(readNodeName(node));
-        try {
-          if (element.hasAttribute && element.hasAttribute('patchsrc')) {
-            element.removeAttribute('patchsrc');
-          }
+        const patchsrc = getAttributeNode(element, 'patchsrc');
+        if (patchsrc) {
+          stripAttributeNode(element, patchsrc, 'patchsrc');
+        }
 
-          if (
-            element.hasAttribute &&
-            element.hasAttribute('for') &&
-            isPatchLinkageAttribute('for', lcTag)
-          ) {
-            element.removeAttribute('for');
-          }
-        } catch (_) {
-          /* Clobbered methods on a doomed node */
+        const linkage = getAttributeNode(element, 'for');
+        if (
+          linkage &&
+          isPatchLinkageAttribute('for', transformCase(readNodeName(node)))
+        ) {
+          stripAttributeNode(element, linkage, 'for');
         }
       }
 

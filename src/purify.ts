@@ -266,6 +266,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   const getNextSibling = lookupGetter(ElementPrototype, 'nextSibling');
   const closest = lookupGetter(ElementPrototype, 'closest');
   const getChildNodes = lookupGetter(ElementPrototype, 'childNodes');
+  const getLastChild = lookupGetter(ElementPrototype, 'lastChild');
+  const getPreviousSibling = lookupGetter(ElementPrototype, 'previousSibling');
   const getParentNode = lookupGetter(ElementPrototype, 'parentNode');
   const getShadowRoot = lookupGetter(ElementPrototype, 'shadowRoot');
   const getAttributes = lookupGetter(ElementPrototype, 'attributes');
@@ -1223,7 +1225,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   ): void {
     if (!attr) {
       try {
-        attr = element.getAttributeNode(name);
+        attr = getAttributeNode(element, name);
       } catch (_) {
         attr = null;
       }
@@ -1285,7 +1287,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
      through the last three. */
   const inPlaceTree = createInPlaceSanitizer({
     getAttributes,
+    getAttributeNode,
     getChildNodes,
+    getLastChild,
+    getPreviousSibling,
     getParentNode,
     getShadowRoot,
     removeChild,
@@ -2729,16 +2734,16 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       const nodeType = _readNodeType(node);
       const isElement = nodeType === NODE_TYPE.element;
 
-      // Children, copied now since hooks may detach siblings mid-walk
-      const childNodes = getChildNodes(node);
-      if (childNodes) {
-        for (let i = childNodes.length - 1; i >= 0; --i) {
-          stack.push({ node: childNodes[i], shadow: null });
-        }
+      // Children, copied now since hooks may detach siblings mid-walk. Over
+      // the sibling links, so no childNodes list is built.
+      let child = getLastChild(node);
+      while (child) {
+        stack.push({ node: child, shadow: null });
+        child = getPreviousSibling(child);
       }
 
-      // Template content
       if (isElement) {
+        // Template content
         const rootName = getNodeName ? getNodeName(node) : null;
         if (
           typeof rootName === 'string' &&
@@ -2749,10 +2754,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
             stack.push({ node: content, shadow: null });
           }
         }
-      }
 
-      // Shadow root: walk it, then sanitize it (realm-safe nodeType check)
-      if (isElement) {
+        // Shadow root: walk it, then sanitize it (realm-safe nodeType check)
         const sr = getShadowRoot(node);
         if (_isDocumentFragment(sr)) {
           stack.push({ node: null, shadow: sr }, { node: sr, shadow: null });
@@ -2909,8 +2912,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
         !RETURN_DOM &&
         !SAFE_FOR_TEMPLATES &&
         !WHOLE_DOCUMENT &&
-        // eslint-disable-next-line unicorn/prefer-includes
-        dirty.indexOf('<') === -1
+        stringIndexOf(dirty, '<') === -1
       ) {
         return _signOutput(dirty);
       }

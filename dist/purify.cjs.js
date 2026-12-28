@@ -978,7 +978,7 @@ const LEADING_WHITESPACE = seal(/^[\r\n\t ]+/);
 * @returns the in-place helpers
 */
 function createInPlaceSanitizer(env) {
-	const getAttributes = env.getAttributes, getChildNodes = env.getChildNodes, getParentNode = env.getParentNode, getShadowRoot = env.getShadowRoot, removeChild = env.removeChild, MutationObserver = env.MutationObserver, readNodeType = env.readNodeType, readNodeName = env.readNodeName, isDocumentFragment = env.isDocumentFragment, stripAttributeNode = env.stripAttributeNode, isPatchLinkageAttribute = env.isPatchLinkageAttribute, transformCase = env.transformCase, isAllowedAttribute = env.isAllowedAttribute, isSafeForXml = env.isSafeForXml, getRemoved = env.getRemoved, createNodeIterator = env.createNodeIterator, sanitizeNode = env.sanitizeNode, runShadowNodeHooks = env.runShadowNodeHooks;
+	const getAttributes = env.getAttributes, getAttributeNode = env.getAttributeNode, getChildNodes = env.getChildNodes, getLastChild = env.getLastChild, getPreviousSibling = env.getPreviousSibling, getParentNode = env.getParentNode, getShadowRoot = env.getShadowRoot, removeChild = env.removeChild, MutationObserver = env.MutationObserver, readNodeType = env.readNodeType, readNodeName = env.readNodeName, isDocumentFragment = env.isDocumentFragment, stripAttributeNode = env.stripAttributeNode, isPatchLinkageAttribute = env.isPatchLinkageAttribute, transformCase = env.transformCase, isAllowedAttribute = env.isAllowedAttribute, isSafeForXml = env.isSafeForXml, getRemoved = env.getRemoved, createNodeIterator = env.createNodeIterator, sanitizeNode = env.sanitizeNode, runShadowNodeHooks = env.runShadowNodeHooks;
 	let visitedNodes = null;
 	let returnCounts = null;
 	const saveTracking = function saveTracking() {
@@ -1015,8 +1015,11 @@ function createInPlaceSanitizer(env) {
 				const shadowRoot = getShadowRoot(node);
 				if (isDocumentFragment(shadowRoot)) stack.push(shadowRoot);
 			}
-			const childNodes = getChildNodes(node);
-			if (childNodes) for (let i = childNodes.length - 1; i >= 0; --i) stack.push(childNodes[i]);
+			let child = getLastChild(node);
+			while (child) {
+				stack.push(child);
+				child = getPreviousSibling(child);
+			}
 		}
 	};
 	/**
@@ -1223,11 +1226,10 @@ function createInPlaceSanitizer(env) {
 				}
 				if (nodeType === NODE_TYPE.element) {
 					const element = node;
-					const lcTag = transformCase(readNodeName(node));
-					try {
-						if (element.hasAttribute && element.hasAttribute("patchsrc")) element.removeAttribute("patchsrc");
-						if (element.hasAttribute && element.hasAttribute("for") && isPatchLinkageAttribute("for", lcTag)) element.removeAttribute("for");
-					} catch (_) {}
+					const patchsrc = getAttributeNode(element, "patchsrc");
+					if (patchsrc) stripAttributeNode(element, patchsrc, "patchsrc");
+					const linkage = getAttributeNode(element, "for");
+					if (linkage && isPatchLinkageAttribute("for", transformCase(readNodeName(node)))) stripAttributeNode(element, linkage, "for");
 				}
 				return true;
 			});
@@ -1385,6 +1387,8 @@ function createDOMPurify() {
 	const getNextSibling = lookupGetter(ElementPrototype, "nextSibling");
 	const closest = lookupGetter(ElementPrototype, "closest");
 	const getChildNodes = lookupGetter(ElementPrototype, "childNodes");
+	const getLastChild = lookupGetter(ElementPrototype, "lastChild");
+	const getPreviousSibling = lookupGetter(ElementPrototype, "previousSibling");
 	const getParentNode = lookupGetter(ElementPrototype, "parentNode");
 	const getShadowRoot = lookupGetter(ElementPrototype, "shadowRoot");
 	const getAttributes = lookupGetter(ElementPrototype, "attributes");
@@ -1827,7 +1831,7 @@ function createDOMPurify() {
 	*/
 	const _removeAttribute = function _removeAttribute(name, element, attr) {
 		if (!attr) try {
-			attr = element.getAttributeNode(name);
+			attr = getAttributeNode(element, name);
 		} catch (_) {
 			attr = null;
 		}
@@ -1864,7 +1868,10 @@ function createDOMPurify() {
 	};
 	const inPlaceTree = createInPlaceSanitizer({
 		getAttributes,
+		getAttributeNode,
 		getChildNodes,
+		getLastChild,
+		getPreviousSibling,
 		getParentNode,
 		getShadowRoot,
 		removeChild,
@@ -2599,11 +2606,14 @@ function createDOMPurify() {
 			}
 			const node = item.node;
 			const isElement = _readNodeType(node) === NODE_TYPE.element;
-			const childNodes = getChildNodes(node);
-			if (childNodes) for (let i = childNodes.length - 1; i >= 0; --i) stack.push({
-				node: childNodes[i],
-				shadow: null
-			});
+			let child = getLastChild(node);
+			while (child) {
+				stack.push({
+					node: child,
+					shadow: null
+				});
+				child = getPreviousSibling(child);
+			}
 			if (isElement) {
 				const rootName = getNodeName ? getNodeName(node) : null;
 				if (typeof rootName === "string" && transformCaseFunc(rootName) === "template") {
@@ -2613,8 +2623,6 @@ function createDOMPurify() {
 						shadow: null
 					});
 				}
-			}
-			if (isElement) {
 				const sr = getShadowRoot(node);
 				if (_isDocumentFragment(sr)) stack.push({
 					node: null,
@@ -2685,7 +2693,7 @@ function createDOMPurify() {
 			} else body.appendChild(importedNode);
 			_sanitizeAttachedShadowRoots(body);
 		} else {
-			if (!RETURN_DOM && !SAFE_FOR_TEMPLATES && !WHOLE_DOCUMENT && dirty.indexOf("<") === -1) return _signOutput(dirty);
+			if (!RETURN_DOM && !SAFE_FOR_TEMPLATES && !WHOLE_DOCUMENT && stringIndexOf(dirty, "<") === -1) return _signOutput(dirty);
 			body = _initDocument(dirty);
 			if (!body) return RETURN_DOM ? null : RETURN_TRUSTED_TYPE ? emptyHTML : "";
 		}
