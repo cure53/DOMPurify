@@ -2825,7 +2825,31 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       const nn = _readNodeName(dirty as Node);
       if (typeof nn === 'string') {
         const tagName = transformCaseFunc(nn);
-        if (!ALLOWED_TAGS[tagName] || FORBID_TAGS[tagName]) {
+        let tagAllowed =
+          Boolean(ALLOWED_TAGS[tagName]) && !FORBID_TAGS[tagName];
+
+        if (!tagAllowed && !FORBID_TAGS[tagName]) {
+          /* The root may be admitted by an ADD_TAGS predicate or by
+             CUSTOM_ELEMENT_HANDLING, not only by ALLOWED_TAGS. Custom elements
+             exist in HTML only, so a kept name in SVG or MathML is rejected
+             here like it is for child elements. */
+          try {
+            tagAllowed =
+              Boolean(extraTagCheck && extraTagCheck(tagName)) ||
+              (_readNodeType(dirty as Node) === NODE_TYPE.element &&
+                _readNamespaceURI(dirty as Element) === HTML_NAMESPACE &&
+                _isBasicCustomElement(tagName) &&
+                _matchesNameCheck(
+                  CUSTOM_ELEMENT_HANDLING.tagNameCheck,
+                  tagName
+                ));
+          } catch (error) {
+            inPlaceTree.failClosed(dirty as Node, inPlaceNodes);
+            throw error;
+          }
+        }
+
+        if (!tagAllowed) {
           inPlaceTree.failClosed(dirty as Node, inPlaceNodes);
           throw typeErrorCreate(
             'root node is forbidden and cannot be sanitized in-place'
