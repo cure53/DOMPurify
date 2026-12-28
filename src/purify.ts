@@ -2508,6 +2508,14 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       _executeHooks(hooks.uponSanitizeAttribute, currentNode, hookEvent);
       value = hookEvent.attrValue;
 
+      /* A hook may have removed the attribute it was called for; leave it
+         removed instead of validating and writing it back below. Only skip
+         on positive evidence: a DOM without Attr.ownerElement must still
+         validate every attribute. */
+      if (attr.ownerElement === null) {
+        continue;
+      }
+
       /* Full DOM Clobbering protection via namespace isolation,
        * Prefix id and name attributes with `user-content-`
        */

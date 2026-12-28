@@ -1897,6 +1897,76 @@
     );
 
     QUnit.test(
+      'uponSanitizeAttribute: an attribute removed by the hook is not written back',
+      (assert) => {
+        DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+          if (data.attrName === 'title') {
+            node.removeAttribute('title');
+          }
+        });
+
+        try {
+          assert.strictEqual(
+            DOMPurify.sanitize('<p title="  padded  ">x</p>'),
+            '<p>x</p>',
+            'value normalization does not resurrect a removed attribute'
+          );
+          assert.strictEqual(
+            DOMPurify.sanitize('<p title="{{1+1}}">x</p>', {
+              SAFE_FOR_TEMPLATES: true,
+            }),
+            '<p>x</p>',
+            'template scrubbing does not resurrect a removed attribute'
+          );
+
+          DOMPurify.removeHook('uponSanitizeAttribute');
+          DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+            if (data.attrName === 'id') {
+              node.removeAttribute('id');
+            }
+          });
+          assert.strictEqual(
+            DOMPurify.sanitize('<p id="x">x</p>', {
+              SANITIZE_NAMED_PROPS: true,
+            }),
+            '<p>x</p>',
+            'SANITIZE_NAMED_PROPS does not resurrect a removed attribute'
+          );
+        } finally {
+          DOMPurify.removeHook('uponSanitizeAttribute');
+        }
+      }
+    );
+
+    QUnit.test(
+      'attributes are still sanitized when Attr.ownerElement is unavailable',
+      (assert) => {
+        DOMPurify.addHook('beforeSanitizeAttributes', (node) => {
+          if (!node.attributes) {
+            return;
+          }
+          for (let i = 0; i < node.attributes.length; i++) {
+            Object.defineProperty(node.attributes[i], 'ownerElement', {
+              value: undefined,
+            });
+          }
+        });
+
+        try {
+          assert.strictEqual(
+            DOMPurify.sanitize(
+              '<img src=x onerror=alert(1)><a href="javascript:alert(1)" onclick=alert(2)>k</a>'
+            ),
+            '<img src="x"><a>k</a>',
+            'attributes are validated without ownerElement'
+          );
+        } finally {
+          DOMPurify.removeHook('beforeSanitizeAttributes');
+        }
+      }
+    );
+
+    QUnit.test(
       'a nested sanitize() call keeps a persistent setConfig() intact',
       (assert) => {
         const dirty =
