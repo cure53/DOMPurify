@@ -7,6 +7,7 @@ import {
   mapCreate,
   mapGet,
   mapSet,
+  objectHasOwnProperty,
   regExpTest,
   setAdd,
   setCreate,
@@ -319,9 +320,11 @@ export function createInPlaceSanitizer(env: InPlaceEnvironment) {
   const neutralizeDiscarded = function (root: Node, before: Node[]): boolean {
     let rootRemoved = false;
     arrayForEach(getRemoved(), (entry) => {
-      if (entry.element) {
-        rootRemoved = rootRemoved || entry.element === root;
-        neutralizeSubtree(entry.element as Node);
+      /* Attribute records have no element of their own */
+      if (objectHasOwnProperty(entry, 'element')) {
+        const { element } = entry as RemovedElement;
+        rootRemoved = rootRemoved || element === root;
+        neutralizeSubtree(element);
       }
     });
     neutralizeEscapedElements(root, before);
