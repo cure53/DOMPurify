@@ -9422,6 +9422,49 @@
       }
     );
 
+    QUnit.test(
+      'isValidAttribute mirrors sanitize value normalization and transforms',
+      (assert) => {
+        DOMPurify.setConfig({ SAFE_FOR_TEMPLATES: true });
+        assert.notOk(
+          DOMPurify.isValidAttribute('a', 'href', '{{x}}'),
+          'template-scrubbed href rejected'
+        );
+        assert.equal(
+          DOMPurify.sanitize('<a href="{{x}}">y</a>'),
+          '<a>y</a>',
+          'and sanitize() strips it too'
+        );
+        assert.ok(
+          DOMPurify.isValidAttribute('a', 'class', '{{x}}'),
+          'template-scrubbed URI-safe value stays valid'
+        );
+
+        DOMPurify.clearConfig();
+        assert.ok(
+          DOMPurify.isValidAttribute('a', 'href', '   '),
+          'whitespace-only value is valid after trimming'
+        );
+        assert.equal(
+          DOMPurify.sanitize('<a href="   ">y</a>'),
+          '<a href="">y</a>',
+          'and sanitize() keeps the trimmed attribute'
+        );
+
+        DOMPurify.setConfig({ SANITIZE_NAMED_PROPS: true });
+        assert.ok(
+          DOMPurify.isValidAttribute('div', 'id', 'body'),
+          'id is valid under SANITIZE_NAMED_PROPS after prefixing'
+        );
+        assert.equal(
+          DOMPurify.sanitize('<div id="body">x</div>'),
+          '<div id="user-content-body">x</div>',
+          'and sanitize() keeps the prefixed id'
+        );
+        DOMPurify.clearConfig();
+      }
+    );
+
     QUnit.test('addHook ignores a non-function', (assert) => {
       DOMPurify.addHook('uponSanitizeElement', null);
       assert.equal(DOMPurify.sanitize('<b>x</b>'), '<b>x</b>');

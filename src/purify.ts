@@ -3100,17 +3100,35 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     const lcTag = transformCaseFunc(tag);
     const lcName = transformCaseFunc(attr);
 
-    /* Apply the same value checks sanitize() applies to an attribute when no
-       hook intervenes, so a value approved here is one sanitize() would also
-       keep: comment / raw-text closers, animated hrefs, and the jQuery 3.0
-       self-closing-tag pattern. */
-    if (
-      typeof value === 'string' &&
-      (_isUnsafeAttributeValue(attr, value) ||
+    /* Apply the same normalization and value checks sanitize() applies to an
+       attribute when no hook intervenes, so a value approved here is one
+       sanitize() would also keep: trimming, SANITIZE_NAMED_PROPS prefixing,
+       template scrubbing, comment / raw-text closers, animated hrefs, and the
+       jQuery 3.0 self-closing-tag pattern. */
+    if (typeof value === 'string') {
+      if (attr !== 'value') {
+        value = stringTrim(value);
+      }
+
+      if (
+        SANITIZE_NAMED_PROPS &&
+        (lcName === 'id' || lcName === 'name') &&
+        stringIndexOf(value, SANITIZE_NAMED_PROPS_PREFIX) !== 0
+      ) {
+        value = SANITIZE_NAMED_PROPS_PREFIX + value;
+      }
+
+      if (
+        _isUnsafeAttributeValue(attr, value) ||
         (!ALLOW_SELF_CLOSE_IN_ATTR &&
-          regExpTest(EXPRESSIONS.SELF_CLOSING_TAG, value)))
-    ) {
-      return false;
+          regExpTest(EXPRESSIONS.SELF_CLOSING_TAG, value))
+      ) {
+        return false;
+      }
+
+      if (SAFE_FOR_TEMPLATES) {
+        value = _stripTemplateExpressions(value);
+      }
     }
 
     return _isValidAttribute(lcTag, lcName, value);
