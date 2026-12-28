@@ -2830,11 +2830,15 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
         if (!tagAllowed && !FORBID_TAGS[tagName]) {
           /* The root may be admitted by an ADD_TAGS predicate or by
-             CUSTOM_ELEMENT_HANDLING, not only by ALLOWED_TAGS. */
+             CUSTOM_ELEMENT_HANDLING, not only by ALLOWED_TAGS. Custom elements
+             exist in HTML only, so a kept name in SVG or MathML is rejected
+             here like it is for child elements. */
           try {
             tagAllowed =
               Boolean(extraTagCheck && extraTagCheck(tagName)) ||
-              (_isBasicCustomElement(tagName) &&
+              (_readNodeType(dirty as Node) === NODE_TYPE.element &&
+                _readNamespaceURI(dirty as Element) === HTML_NAMESPACE &&
+                _isBasicCustomElement(tagName) &&
                 _matchesNameCheck(
                   CUSTOM_ELEMENT_HANDLING.tagNameCheck,
                   tagName

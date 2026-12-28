@@ -4413,6 +4413,92 @@
     );
 
     QUnit.test(
+      'IN_PLACE: roots that only custom element handling would admit are still rejected',
+      (assert) => {
+        const assertRejects = (root, options, expected) => {
+          const img = document.createElement('img');
+          img.setAttribute('onerror', 'alert(1)');
+          root.appendChild(img);
+
+          assert.throws(() => DOMPurify.sanitize(root, options), expected);
+          assert.strictEqual(root.childNodes.length, 0, 'root emptied');
+          assert.strictEqual(
+            root.getAttribute('onclick'),
+            null,
+            'root attribute stripped'
+          );
+          assert.strictEqual(
+            img.getAttribute('onerror'),
+            null,
+            'descendant attribute stripped'
+          );
+        };
+
+        const forbiddenViaHandling = document.createElement('x-banned');
+        forbiddenViaHandling.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          forbiddenViaHandling,
+          {
+            IN_PLACE: true,
+            FORBID_TAGS: ['x-banned'],
+            CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^x-/ },
+          },
+          /root node is forbidden/
+        );
+
+        const forbiddenViaPredicate = document.createElement('my-widget');
+        forbiddenViaPredicate.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          forbiddenViaPredicate,
+          {
+            IN_PLACE: true,
+            FORBID_TAGS: ['my-widget'],
+            ADD_TAGS: (tagName) => tagName === 'my-widget',
+          },
+          /root node is forbidden/
+        );
+
+        const svgCustomElement = document.createElementNS(
+          'http://www.w3.org/2000/svg',
+          'x-card'
+        );
+        svgCustomElement.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          svgCustomElement,
+          {
+            IN_PLACE: true,
+            CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^x-/ },
+          },
+          /root node is forbidden/
+        );
+
+        const reservedName = document.createElement('font-face');
+        reservedName.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          reservedName,
+          {
+            IN_PLACE: true,
+            CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^font-/ },
+          },
+          /root node is forbidden/
+        );
+
+        const throwingPredicate = document.createElement('my-widget');
+        throwingPredicate.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          throwingPredicate,
+          {
+            IN_PLACE: true,
+            ADD_TAGS: () => {
+              throw new Error('predicate failed');
+            },
+          },
+          /predicate failed/
+        );
+      }
+    );
+
+    QUnit.test(
       'IN_PLACE: a tree that keeps changing behind the walker fails closed',
       (assert) => {
         // A hook that, for every node it sees, moves one node it has not seen
