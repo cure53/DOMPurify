@@ -199,30 +199,53 @@ export function createInPlaceSanitizer(env: InPlaceEnvironment) {
   };
 
   /**
-   * Fail-closed teardown of an in-place root: strip every disallowed attribute
-   * in the subtree first, so nothing armed is left behind, then remove all
-   * children and the root's own attributes.
+   * Removes all children of a node, text and comments included.
    *
-   * @param root the in-place root to empty
+   * @param parent the node to empty
    */
-  const neutralizeRoot = function (root: Node): void {
-    neutralizeSubtree(root);
-
-    const childNodes = getChildNodes(root);
+  const removeChildren = function (parent: Node): void {
+    const childNodes = getChildNodes(parent);
     if (childNodes) {
       arrayForEach(arraySlice(childNodes), (child: Node) => {
         try {
-          // Node.prototype.removeChild, so text and comments go too
-          removeChild(root, child);
+          removeChild(parent, child);
         } catch (_) {
           /* Best effort */
         }
       });
     }
+  };
+
+  /**
+   * Fail-closed teardown of an in-place root: strip every disallowed attribute
+   * in the subtree first, so nothing armed is left behind, then remove all
+   * children, the root's own attributes and the content of its shadow root.
+   *
+   * @param root the in-place root to empty
+   */
+  const neutralizeRoot = function (root: Node): void {
+    // Open shadow roots included
+    walkTree(
+      root,
+      (node) => {
+        if (readNodeType(node) === NODE_TYPE.element) {
+          stripAttributes(node as Element, true);
+        }
+      },
+      true
+    );
+
+    removeChildren(root);
 
     // Only elements have attributes; the root may be a rejected fragment
     if (readNodeType(root) === NODE_TYPE.element) {
       stripAttributes(root as Element, false);
+
+      // The root's own shadow root stays attached to it, so it is emptied too
+      const shadowRoot = getShadowRoot(root);
+      if (isDocumentFragment(shadowRoot)) {
+        removeChildren(shadowRoot);
+      }
     }
   };
 

@@ -965,6 +965,7 @@
 	const SELF_CLOSING_TAG = seal(/\/>/i);
 	const ATTR_VALUE_BREAKOUT = seal(/((--!?|])>)|<\/(style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)/i);
 	const LEADING_WHITESPACE = seal(/^[\r\n\t ]+/);
+	const TMPL_NAME_CHARS = seal(/[{}$%<]/);
 	/**
 	* What the in-place machinery needs from the DOMPurify instance it serves.
 	* The DOM accessors are the instance's cached, clobber-safe ones. The
@@ -1053,21 +1054,35 @@
 			});
 		};
 		/**
+		* Removes all children of a node, text and comments included.
+		*
+		* @param parent the node to empty
+		*/
+		const removeChildren = function removeChildren(parent) {
+			const childNodes = getChildNodes(parent);
+			if (childNodes) arrayForEach(arraySlice(childNodes), (child) => {
+				try {
+					removeChild(parent, child);
+				} catch (_) {}
+			});
+		};
+		/**
 		* Fail-closed teardown of an in-place root: strip every disallowed attribute
 		* in the subtree first, so nothing armed is left behind, then remove all
-		* children and the root's own attributes.
+		* children, the root's own attributes and the content of its shadow root.
 		*
 		* @param root the in-place root to empty
 		*/
 		const neutralizeRoot = function neutralizeRoot(root) {
-			neutralizeSubtree(root);
-			const childNodes = getChildNodes(root);
-			if (childNodes) arrayForEach(arraySlice(childNodes), (child) => {
-				try {
-					removeChild(root, child);
-				} catch (_) {}
-			});
-			if (readNodeType(root) === NODE_TYPE.element) stripAttributes(root, false);
+			walkTree(root, (node) => {
+				if (readNodeType(node) === NODE_TYPE.element) stripAttributes(node, true);
+			}, true);
+			removeChildren(root);
+			if (readNodeType(root) === NODE_TYPE.element) {
+				stripAttributes(root, false);
+				const shadowRoot = getShadowRoot(root);
+				if (isDocumentFragment(shadowRoot)) removeChildren(shadowRoot);
+			}
 		};
 		/**
 		* All nodes under `root`, root first, including open shadow roots. Template
@@ -1771,12 +1786,28 @@
 			return !ALL_MATHML_TAGS[tagName] && (COMMON_SVG_AND_HTML_ELEMENTS[tagName] || !ALL_SVG_TAGS[tagName]);
 		};
 		/**
+		* An element from an XML parser can carry a prefix: its name reads
+		* "x:script", but in the HTML, SVG and MathML namespaces it is the element
+		* its local name says. That name has to be allowed as well.
+		*
+		* @param element the element to inspect
+		* @returns true if the element hides a disallowed local name
+		*/
+		const _hasDisallowedLocalName = function _hasDisallowedLocalName(element) {
+			const localName = getLocalName(element);
+			if (typeof localName !== "string") return false;
+			const localTag = transformCaseFunc(localName);
+			if (localTag === transformCaseFunc(_readNodeName(element)) || !DEFAULT_ALLOWED_NAMESPACES[_readNamespaceURI(element)]) return false;
+			return Boolean(FORBID_TAGS[localTag] || !ALLOWED_TAGS[localTag] && !(extraTagCheck && extraTagCheck(localTag)));
+		};
+		/**
 		* @param element a DOM element whose namespace is being checked
 		* @returns Return false if the element has a
 		*  namespace that a spec-compliant parser would never
 		*  return. Return true otherwise.
 		*/
 		const _checkValidNamespace = function _checkValidNamespace(element) {
+			if (_hasDisallowedLocalName(element)) return false;
 			const elementNamespace = _readNamespaceURI(element);
 			const tagName = stringToLowerCase(_readNodeName(element));
 			const parentNode = getParentNode(element);
@@ -1986,6 +2017,14 @@
 		const TABLE_STRUCTURE = "table,tbody,thead,tfoot,tr,colgroup";
 		const TABLE_PARTS = "caption,col,colgroup,tbody,td,tfoot,th,thead,tr";
 		const TABLE_REORDERING_PARTS = "caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr";
+		const TABLE_ROOTS = addToSet({}, [
+			"table",
+			"tbody",
+			"thead",
+			"tfoot",
+			"tr",
+			"colgroup"
+		]);
 		const TABLE_CONTENT = addToSet({}, [
 			"caption",
 			"colgroup",
@@ -2037,6 +2076,7 @@
 		const _tablePartReorders = function _tablePartReorders(root) {
 			var _root$querySelectorAl2, _root$querySelectorAl3;
 			if (PARSER_MEDIA_TYPE === "application/xhtml+xml") return false;
+			if (_readNodeType(root) === NODE_TYPE.element && TABLE_ROOTS[stringToLowerCase(_readNodeName(root))]) return true;
 			const bareParts = (_root$querySelectorAl2 = root.querySelectorAll) === null || _root$querySelectorAl2 === void 0 ? void 0 : _root$querySelectorAl2.call(root, TABLE_PARTS);
 			let reorders = false;
 			if (bareParts) arrayForEach(bareParts, (part) => {
@@ -2228,6 +2268,7 @@
 			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML) && _failsProbeWithoutComments(currentNode)) return true;
 			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && _isMalformedElement(currentNode, tagName)) return true;
 			if (nodeType === NODE_TYPE.processingInstruction) return true;
+			if (SAFE_FOR_TEMPLATES && nodeType === NODE_TYPE.element && regExpTest(TMPL_NAME_CHARS, tagName)) return true;
 			if (SAFE_FOR_XML && nodeType === NODE_TYPE.comment && regExpTest(COMMENT_UNSAFE, currentNode.data)) return true;
 			return false;
 		};
@@ -2450,6 +2491,7 @@
 		*/
 		const _isUnsafeAttributeValue = function _isUnsafeAttributeValue(name, value) {
 			if (SAFE_FOR_XML && regExpTest(ATTR_VALUE_BREAKOUT, value)) return true;
+			if (SAFE_FOR_TEMPLATES && regExpTest(TMPL_NAME_CHARS, name)) return true;
 			return stringToLowerCase(name) === "attributename" && stringIndexOf(value, "href") !== -1;
 		};
 		/**
@@ -2492,7 +2534,7 @@
 				hookEvent.forceKeepAttr = void 0;
 				_executeHooks(hooks.uponSanitizeAttribute, currentNode, hookEvent);
 				value = hookEvent.attrValue;
-				if (attr.ownerElement === null) continue;
+				if (attr.ownerElement === null && !getAttributeNode(currentNode, name)) continue;
 				if (SANITIZE_NAMED_PROPS && (lcName === "id" || lcName === "name") && stringIndexOf(value, SANITIZE_NAMED_PROPS_PREFIX) !== 0) {
 					_removeAttribute(name, currentNode, attr);
 					value = SANITIZE_NAMED_PROPS_PREFIX + value;
