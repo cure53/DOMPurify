@@ -190,9 +190,12 @@ const _resolveSetOption = function (
     base?: Record<string, boolean>;
   }
 ): Record<string, boolean> {
+  /* Own property only, a polluted Object.prototype.base must not seed the set */
+  const base = objectHasOwnProperty(options, 'base') ? options.base : null;
+
   return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key])
     ? addToSet(
-        options.base ? cloneSet(options.base) : {},
+        base ? cloneSet(base) : {},
         cfg[key] as readonly unknown[],
         options.transform
       )
@@ -259,12 +262,16 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     ElementPrototype,
     'removeAttributeNode'
   );
+  const getAttributeNode = lookupGetter(ElementPrototype, 'getAttributeNode');
   const getNextSibling = lookupGetter(ElementPrototype, 'nextSibling');
   const closest = lookupGetter(ElementPrototype, 'closest');
   const getChildNodes = lookupGetter(ElementPrototype, 'childNodes');
+  const getLastChild = lookupGetter(ElementPrototype, 'lastChild');
+  const getPreviousSibling = lookupGetter(ElementPrototype, 'previousSibling');
   const getParentNode = lookupGetter(ElementPrototype, 'parentNode');
   const getShadowRoot = lookupGetter(ElementPrototype, 'shadowRoot');
   const getAttributes = lookupGetter(ElementPrototype, 'attributes');
+  const getLocalName = lookupGetter(ElementPrototype, 'localName');
   const getNodeType =
     Node && Node.prototype ? lookupGetter(Node.prototype, 'nodeType') : null;
   const getNodeName =
@@ -402,7 +409,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     createDocumentFragment,
     getElementsByTagName,
   } = document;
-  const { importNode } = originalDocument;
+  const { importNode, createElementNS } = originalDocument;
 
   let hooks = _createHooksMap();
 
@@ -1113,12 +1120,44 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
+   * An element from an XML parser can carry a prefix: its name reads
+   * "x:script", but in the HTML, SVG and MathML namespaces it is the element
+   * its local name says. That name has to be allowed as well.
+   *
+   * @param element the element to inspect
+   * @returns true if the element hides a disallowed local name
+   */
+  const _hasDisallowedLocalName = function (element: Element): boolean {
+    const localName = getLocalName(element);
+    if (typeof localName !== 'string') {
+      return false;
+    }
+
+    const localTag = transformCaseFunc(localName);
+    if (
+      localTag === transformCaseFunc(_readNodeName(element)) ||
+      !DEFAULT_ALLOWED_NAMESPACES[_readNamespaceURI(element)]
+    ) {
+      return false;
+    }
+
+    return Boolean(
+      FORBID_TAGS[localTag] ||
+      (!ALLOWED_TAGS[localTag] && !(extraTagCheck && extraTagCheck(localTag)))
+    );
+  };
+
+  /**
    * @param element a DOM element whose namespace is being checked
    * @returns Return false if the element has a
    *  namespace that a spec-compliant parser would never
    *  return. Return true otherwise.
    */
   const _checkValidNamespace = function (element: Element): boolean {
+    if (_hasDisallowedLocalName(element)) {
+      return false;
+    }
+
     /* Cached getters only: a live node may carry own-property overrides of
        tagName or namespaceURI (GHSA-x4vx-rjvf-j5p4). */
     const elementNamespace = _readNamespaceURI(element);
@@ -1218,7 +1257,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   ): void {
     if (!attr) {
       try {
-        attr = element.getAttributeNode(name);
+        attr = getAttributeNode(element, name);
       } catch (_) {
         attr = null;
       }
@@ -1280,7 +1319,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
      through the last three. */
   const inPlaceTree = createInPlaceSanitizer({
     getAttributes,
+    getAttributeNode,
     getChildNodes,
+    getLastChild,
+    getPreviousSibling,
     getParentNode,
     getShadowRoot,
     removeChild,
@@ -1463,10 +1505,19 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
   /* Elements that hold table structure, and what the parser lets them hold */
   const TABLE_STRUCTURE = 'table,tbody,thead,tfoot,tr,colgroup';
+  const TABLE_PARTS = 'caption,col,colgroup,tbody,td,tfoot,th,thead,tr';
   const TABLE_REORDERING_PARTS =
     'caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,' +
     'td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,' +
     'th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr';
+  const TABLE_ROOTS = addToSet({}, [
+    'table',
+    'tbody',
+    'thead',
+    'tfoot',
+    'tr',
+    'colgroup',
+  ]);
   const TABLE_CONTENT = addToSet({}, [
     'caption',
     'colgroup',
@@ -1544,12 +1595,37 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       return false;
     }
 
+    /* A table part with no table above it. As the child of template content
+       the parser moves text between such parts to the end of the content;
+       anywhere else the same happens once the markup is parsed inside a
+       <template> or a table. The parser itself never leaves a part there:
+       it takes nesting past its depth limit, or markup patched in. */
+    /* The root is a table or holds its rows: misplaced text right under it
+       cannot be moved out, and a reparse moves it in front of the table */
+    if (
+      _readNodeType(root) === NODE_TYPE.element &&
+      TABLE_ROOTS[stringToLowerCase(_readNodeName(root))]
+    ) {
+      return true;
+    }
+
+    const bareParts = root.querySelectorAll?.(TABLE_PARTS);
+    let reorders = false;
+    if (bareParts) {
+      arrayForEach(bareParts, (part: Element) => {
+        reorders = reorders || !closest(part, 'table');
+      });
+    }
+
+    if (reorders) {
+      return true;
+    }
+
     const parts = root.querySelectorAll?.(TABLE_REORDERING_PARTS);
     if (!parts || parts.length === 0) {
       return false;
     }
 
-    let reorders = false;
     arrayForEach(parts, (part: Element) => {
       if (reorders) {
         return;
@@ -1799,6 +1875,58 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
+   * Whether an element that fails the markup probe still fails it without its
+   * comments, which always serialize as markup. The other children are cloned
+   * into an empty element of the same name, so the engine's own serializer
+   * decides. That element is
+   *  - created and not cloned: with IN_PLACE a copied src and onerror would
+   *    load and fire on the clone, which is never sanitized;
+   *  - created in the same document: noscript text serializes unescaped only
+   *    where scripting is enabled.
+   * Element children are never copied, for the first reason: a form can hide
+   * them from the caller by clobbering firstElementChild.
+   *
+   * @param element an element that fails the probe
+   * @return true if it fails without the comments too
+   */
+  const _failsProbeWithoutComments = function (element: any): boolean {
+    const others: Node[] = [];
+    let hasComment = false;
+    let hasElement = false;
+    arrayForEach(arraySlice(getChildNodes(element)), (child: Node) => {
+      const childType = _readNodeType(child);
+      if (childType === NODE_TYPE.comment) {
+        hasComment = true;
+      } else if (childType === NODE_TYPE.element) {
+        hasElement = true;
+      } else {
+        arrayPush(others, child);
+      }
+    });
+
+    if (!hasComment || hasElement) {
+      return true;
+    }
+
+    try {
+      const copy = createElementNS.call(
+        getOwnerDocument(element),
+        _readNamespaceURI(element),
+        getLocalName(element)
+      );
+      arrayForEach(others, (child: Node) => {
+        // eslint-disable-next-line unicorn/prefer-dom-node-append
+        copy.appendChild(child.cloneNode());
+      });
+
+      return regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, copy.innerHTML);
+    } catch (_) {
+      /* The parser accepts names that createElementNS() may reject */
+      return true;
+    }
+  };
+
+  /**
    * Structural-threat checks that condemn a node regardless of the
    * allowlists: mXSS via namespace confusion, risky CSS construction,
    * processing instructions, markup-bearing comments. Pure predicate;
@@ -1826,7 +1954,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       currentNode.hasChildNodes() &&
       !_isNode(currentNode.firstElementChild) &&
       regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.textContent) &&
-      regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.innerHTML)
+      regExpTest(EXPRESSIONS.ELEMENT_MARKUP_PROBE, currentNode.innerHTML) &&
+      _failsProbeWithoutComments(currentNode)
     ) {
       return true;
     }
@@ -1842,6 +1971,16 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
     /* Remove any occurrence of processing instructions */
     if (nodeType === NODE_TYPE.processingInstruction) {
+      return true;
+    }
+
+    /* A name cannot be scrubbed like text. An ADD_TAGS function may let one
+       through that carries an expression, e.g. <x-{{...}}> or <x-a<%=...%>. */
+    if (
+      SAFE_FOR_TEMPLATES &&
+      nodeType === NODE_TYPE.element &&
+      regExpTest(EXPRESSIONS.TMPL_NAME_CHARS, tagName)
+    ) {
       return true;
     }
 
@@ -1919,15 +2058,17 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       const childNodes = getChildNodes(currentNode);
 
       if (childNodes && parentNode && currentNode !== root) {
-        const childCount = childNodes.length;
-
         /* Move the children up rather than cloning them: linear for nested
            disallowed elements, and a child with a queued event (a loading
            image) gets sanitized instead of staying detached and armed. The
            walk root's children stay in it, as the result is serialized from
-           inside the root. Tail to head, as childNodes is live. */
-        for (let i = childCount - 1; i >= 0; --i) {
-          parentNode.insertBefore(childNodes[i], getNextSibling(currentNode));
+           inside the root. The live list is copied once: jsdom and WebKit
+           rebuild it on every read after a move, which is quadratic for an
+           element with many children. */
+        const children = arraySlice(childNodes);
+
+        for (let i = children.length - 1; i >= 0; --i) {
+          parentNode.insertBefore(children[i], getNextSibling(currentNode));
         }
       }
     }
@@ -2339,6 +2480,13 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       return true;
     }
 
+    /* The value is scrubbed for template expressions, the name cannot be.
+       An ADD_ATTR function or a custom element's attributeNameCheck may let
+       a name through that carries one. */
+    if (SAFE_FOR_TEMPLATES && regExpTest(EXPRESSIONS.TMPL_NAME_CHARS, name)) {
+      return true;
+    }
+
     /* Make sure we cannot easily use animated hrefs, even if animations are
        allowed. Case-insensitive, as XHTML keeps the attributeName spelling
        (GHSA-c6gr-qvv4-5v3f). */
@@ -2412,9 +2560,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       let value = name === 'value' ? initValue : stringTrim(initValue);
 
       /* Set when this attribute pushed a DOMPurify.removed record that the
-         write-back below takes off again. Only the SANITIZE_NAMED_PROPS
-         remove-and-recreate does; any other write-back must not pop, or it
-         would drop an unrelated removal record. */
+         write-back below takes off again. Only a remove-and-recreate does
+         (SANITIZE_NAMED_PROPS, or a write that would miss the attribute);
+         any other write-back must not pop, or it would drop an unrelated
+         removal record. */
       let recreatedNamedProp = false;
 
       /* Execute a hook if present */
@@ -2424,6 +2573,16 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       hookEvent.forceKeepAttr = undefined; // Allows developers to see this is a property they can set
       _executeHooks(hooks.uponSanitizeAttribute, currentNode, hookEvent);
       value = hookEvent.attrValue;
+
+      /* A hook may have removed the attribute it was called for; leave it
+         removed instead of validating and writing it back below. Only skip
+         on positive evidence: a DOM without Attr.ownerElement must still
+         validate every attribute. A hook that put an attribute of the same
+         name back has not removed it: that one is validated as before, or
+         removing and re-adding would switch validation off. */
+      if (attr.ownerElement === null && !getAttributeNode(currentNode, name)) {
+        continue;
+      }
 
       /* Full DOM Clobbering protection via namespace isolation,
        * Prefix id and name attributes with `user-content-`
@@ -2486,6 +2645,18 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
       /* Handle invalid data-* attribute set by try-catching it */
       if (value !== initValue) {
+        /* The write goes by name. In an HTML document setAttribute()
+           lowercases it, misses a case-preserved name such as HREF and adds
+           a second attribute. The original goes first then. */
+        if (
+          !recreatedNamedProp &&
+          !namespaceURI &&
+          getAttributeNode(currentNode, name) !== attr
+        ) {
+          _removeAttribute(name, currentNode, attr);
+          recreatedNamedProp = true;
+        }
+
         const cleanWrite = _setAttributeValue(
           currentNode,
           name,
@@ -2639,16 +2810,16 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       const nodeType = _readNodeType(node);
       const isElement = nodeType === NODE_TYPE.element;
 
-      // Children, copied now since hooks may detach siblings mid-walk
-      const childNodes = getChildNodes(node);
-      if (childNodes) {
-        for (let i = childNodes.length - 1; i >= 0; --i) {
-          stack.push({ node: childNodes[i], shadow: null });
-        }
+      // Children, copied now since hooks may detach siblings mid-walk. Over
+      // the sibling links, so no childNodes list is built.
+      let child = getLastChild(node);
+      while (child) {
+        stack.push({ node: child, shadow: null });
+        child = getPreviousSibling(child);
       }
 
-      // Template content
       if (isElement) {
+        // Template content
         const rootName = getNodeName ? getNodeName(node) : null;
         if (
           typeof rootName === 'string' &&
@@ -2659,10 +2830,8 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
             stack.push({ node: content, shadow: null });
           }
         }
-      }
 
-      // Shadow root: walk it, then sanitize it (realm-safe nodeType check)
-      if (isElement) {
+        // Shadow root: walk it, then sanitize it (realm-safe nodeType check)
         const sr = getShadowRoot(node);
         if (_isDocumentFragment(sr)) {
           stack.push({ node: null, shadow: sr }, { node: sr, shadow: null });
@@ -2735,7 +2904,31 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       const nn = _readNodeName(dirty as Node);
       if (typeof nn === 'string') {
         const tagName = transformCaseFunc(nn);
-        if (!ALLOWED_TAGS[tagName] || FORBID_TAGS[tagName]) {
+        let tagAllowed =
+          Boolean(ALLOWED_TAGS[tagName]) && !FORBID_TAGS[tagName];
+
+        if (!tagAllowed && !FORBID_TAGS[tagName]) {
+          /* The root may be admitted by an ADD_TAGS predicate or by
+             CUSTOM_ELEMENT_HANDLING, not only by ALLOWED_TAGS. Custom elements
+             exist in HTML only, so a kept name in SVG or MathML is rejected
+             here like it is for child elements. */
+          try {
+            tagAllowed =
+              Boolean(extraTagCheck && extraTagCheck(tagName)) ||
+              (_readNodeType(dirty as Node) === NODE_TYPE.element &&
+                _readNamespaceURI(dirty as Element) === HTML_NAMESPACE &&
+                _isBasicCustomElement(tagName) &&
+                _matchesNameCheck(
+                  CUSTOM_ELEMENT_HANDLING.tagNameCheck,
+                  tagName
+                ));
+          } catch (error) {
+            inPlaceTree.failClosed(dirty as Node, inPlaceNodes);
+            throw error;
+          }
+        }
+
+        if (!tagAllowed) {
           inPlaceTree.failClosed(dirty as Node, inPlaceNodes);
           throw typeErrorCreate(
             'root node is forbidden and cannot be sanitized in-place'
@@ -2795,8 +2988,7 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
         !RETURN_DOM &&
         !SAFE_FOR_TEMPLATES &&
         !WHOLE_DOCUMENT &&
-        // eslint-disable-next-line unicorn/prefer-includes
-        dirty.indexOf('<') === -1
+        stringIndexOf(dirty, '<') === -1
       ) {
         return _signOutput(dirty);
       }

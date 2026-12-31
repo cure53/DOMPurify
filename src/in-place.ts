@@ -7,6 +7,7 @@ import {
   mapCreate,
   mapGet,
   mapSet,
+  objectHasOwnProperty,
   regExpTest,
   setAdd,
   setCreate,
@@ -26,7 +27,10 @@ type Getter = (thisArg: any, ...args: any[]) => any;
  */
 export interface InPlaceEnvironment {
   getAttributes: Getter;
+  getAttributeNode: (element: Element, name: string) => Attr | null;
   getChildNodes: Getter;
+  getLastChild: Getter;
+  getPreviousSibling: Getter;
   getParentNode: Getter;
   getShadowRoot: Getter;
   removeChild: Getter;
@@ -65,7 +69,10 @@ export interface InPlaceTracking {
 export function createInPlaceSanitizer(env: InPlaceEnvironment) {
   const {
     getAttributes,
+    getAttributeNode,
     getChildNodes,
+    getLastChild,
+    getPreviousSibling,
     getParentNode,
     getShadowRoot,
     removeChild,
@@ -139,11 +146,12 @@ export function createInPlaceSanitizer(env: InPlaceEnvironment) {
         }
       }
 
-      const childNodes = getChildNodes(node);
-      if (childNodes) {
-        for (let i = childNodes.length - 1; i >= 0; --i) {
-          stack.push(childNodes[i]);
-        }
+      /* Over the sibling links, last child first: no childNodes list is
+         built, which is the slow part of a walk on jsdom */
+      let child = getLastChild(node);
+      while (child) {
+        stack.push(child);
+        child = getPreviousSibling(child);
       }
     }
   };
@@ -191,30 +199,53 @@ export function createInPlaceSanitizer(env: InPlaceEnvironment) {
   };
 
   /**
-   * Fail-closed teardown of an in-place root: strip every disallowed attribute
-   * in the subtree first, so nothing armed is left behind, then remove all
-   * children and the root's own attributes.
+   * Removes all children of a node, text and comments included.
    *
-   * @param root the in-place root to empty
+   * @param parent the node to empty
    */
-  const neutralizeRoot = function (root: Node): void {
-    neutralizeSubtree(root);
-
-    const childNodes = getChildNodes(root);
+  const removeChildren = function (parent: Node): void {
+    const childNodes = getChildNodes(parent);
     if (childNodes) {
       arrayForEach(arraySlice(childNodes), (child: Node) => {
         try {
-          // Node.prototype.removeChild, so text and comments go too
-          removeChild(root, child);
+          removeChild(parent, child);
         } catch (_) {
           /* Best effort */
         }
       });
     }
+  };
+
+  /**
+   * Fail-closed teardown of an in-place root: strip every disallowed attribute
+   * in the subtree first, so nothing armed is left behind, then remove all
+   * children, the root's own attributes and the content of its shadow root.
+   *
+   * @param root the in-place root to empty
+   */
+  const neutralizeRoot = function (root: Node): void {
+    // Open shadow roots included
+    walkTree(
+      root,
+      (node) => {
+        if (readNodeType(node) === NODE_TYPE.element) {
+          stripAttributes(node as Element, true);
+        }
+      },
+      true
+    );
+
+    removeChildren(root);
 
     // Only elements have attributes; the root may be a rejected fragment
     if (readNodeType(root) === NODE_TYPE.element) {
       stripAttributes(root as Element, false);
+
+      // The root's own shadow root stays attached to it, so it is emptied too
+      const shadowRoot = getShadowRoot(root);
+      if (isDocumentFragment(shadowRoot)) {
+        removeChildren(shadowRoot);
+      }
     }
   };
 
@@ -319,9 +350,11 @@ export function createInPlaceSanitizer(env: InPlaceEnvironment) {
   const neutralizeDiscarded = function (root: Node, before: Node[]): boolean {
     let rootRemoved = false;
     arrayForEach(getRemoved(), (entry) => {
-      if (entry.element) {
-        rootRemoved = rootRemoved || entry.element === root;
-        neutralizeSubtree(entry.element as Node);
+      /* Attribute records have no element of their own */
+      if (objectHasOwnProperty(entry, 'element')) {
+        const { element } = entry as RemovedElement;
+        rootRemoved = rootRemoved || element === root;
+        neutralizeSubtree(element);
       }
     });
     neutralizeEscapedElements(root, before);
@@ -505,24 +538,21 @@ export function createInPlaceSanitizer(env: InPlaceEnvironment) {
         return false;
       }
 
-      // Linkage attributes
+      // Linkage attributes, through the cached lookup: a form child named
+      // "hasAttribute" cannot hide them
       if (nodeType === NODE_TYPE.element) {
         const element = node as Element;
-        const lcTag = transformCase(readNodeName(node));
-        try {
-          if (element.hasAttribute && element.hasAttribute('patchsrc')) {
-            element.removeAttribute('patchsrc');
-          }
+        const patchsrc = getAttributeNode(element, 'patchsrc');
+        if (patchsrc) {
+          stripAttributeNode(element, patchsrc, 'patchsrc');
+        }
 
-          if (
-            element.hasAttribute &&
-            element.hasAttribute('for') &&
-            isPatchLinkageAttribute('for', lcTag)
-          ) {
-            element.removeAttribute('for');
-          }
-        } catch (_) {
-          /* Clobbered methods on a doomed node */
+        const linkage = getAttributeNode(element, 'for');
+        if (
+          linkage &&
+          isPatchLinkageAttribute('for', transformCase(readNodeName(node)))
+        ) {
+          stripAttributeNode(element, linkage, 'for');
         }
       }
 

@@ -8,6 +8,15 @@ First of all, please immediately contact us via [email](mailto:mario@cure53.de) 
 
 Also, you probably qualify for a bug bounty! The fine folks over at [Fastmail](https://www.fastmail.com/) use DOMPurify for their services and added our library to their bug bounty scope. So, if you find a way to bypass or weaken DOMPurify, please also have a look at their website and the [bug bounty info](https://www.fastmail.com/about/bugbounty/).
 
+### Before you report
+
+- Test on the current `main` branch. The latest release may be behind.
+- Show it in a real browser. Use a default or documented config.
+- The attacker may only control the markup passed to `sanitize()`.
+- Read the two sections below first.
+- AI-assisted reports are fine, if you reproduced the issue yourself and
+  understand it. We close generated reports nobody verified.
+
 ### What we consider a vulnerability
 
 To set expectations for reporters and to help us triage quickly, the first
@@ -27,21 +36,47 @@ question we ask of any report is **what does the attacker control?**
   (for example passing an attacker-controlled string as a hook entry point). We
   treat these as defensive fixes.
 
-Some features are best effort by design. We fix what we can there, but a
-finding is a hardening bug and not a bypass of a guarantee:
+### What we do not treat as a vulnerability
 
-- **`SAFE_FOR_TEMPLATES` with DOM node input or `IN_PLACE`.** The mode is
-  guaranteed for string input. A tree the HTML parser did not build can change
-  shape when it is parsed again, and text can join into a template expression
-  at that point.
+- The attack needs script that already runs in the page.
+- The app's own hook, predicate or option lets the dangerous part through.
+- The app keeps using a tree or string after `sanitize()` threw an error.
+- The output is changed before it reaches the page, or it is parsed in a
+  different way than it was sanitized.
+- The issue is in one of the best-effort features listed below.
+- The issue is already fixed on `main`.
+
+We close these reports. No advisory, no CVE. If you have a small and complete
+fix, please open a public issue or pull request.
+
+Some features are best effort by design. An issue there does not break a
+guarantee:
+
+- **`SAFE_FOR_TEMPLATES` with DOM node input, `IN_PLACE` or the XHTML
+  parser.** The mode is guaranteed for string input with the default HTML
+  parser. A tree the HTML parser did not build, which includes a string parsed
+  with `PARSER_MEDIA_TYPE: 'application/xhtml+xml'`, can change shape when it
+  is parsed again as HTML, and text can join into a template expression at
+  that point.
+- **`SAFE_FOR_TEMPLATES` and output that is parsed differently later.** We
+  scrub the tree we see. The tree can look different when the output is
+  parsed again: nested deeper than the parser allows, parsed by another DOM
+  than the one that sanitized it, or placed inside other elements. Text can
+  then join into a template expression. This is a known limit. We do not
+  patch each new shape of it. If a template engine compiles the area that
+  holds sanitized markup, switch compilation off for that area. Use `v-pre`
+  in Vue or `ng-non-bindable` in AngularJS.
 - **`SAFE_FOR_TEMPLATES` and anything but `{{ }}`, `${ }` and `<% %>`.** Other
   template syntaxes and framework directives are not scrubbed.
 - **`<selectedcontent>` allowed through configuration.** The engine copies the
   selected `<option>` into it whenever the selection changes, on its own
   schedule and also after the sanitizer has passed the element. DOMPurify
   removes the element by default, and that is the guarantee. When a
-  configuration allows it, the copies are sanitized again after the walk, but
-  what the engine does with this element is new and still changing.
+  configuration allows it, the copies are sanitized again after the walk for
+  string and DOM node input. With `IN_PLACE`, a copy the engine makes during
+  the walk only loses its non-allow-listed attributes: values are not checked
+  and `FORBID_ATTR` is not applied. Do not combine the two for untrusted
+  markup. What the engine does with this element is new and still changing.
 - **`IN_PLACE` with hooks or custom elements that keep changing the tree.**
   DOMPurify fails closed where it can, see the README for the two cases it
   cannot follow.

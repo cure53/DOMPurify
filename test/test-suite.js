@@ -162,6 +162,29 @@
     QUnit.module('Config — KEEP_CONTENT, ALLOWED_TAGS, ALLOWED_ATTR');
 
     QUnit.test(
+      'KEEP_CONTENT keeps many children of a removed element in order',
+      (assert) => {
+        // The children are moved from a copy of the child list. Reading the
+        // live list after every move was quadratic on jsdom and WebKit
+        // (GHSA-hj5m-49xm-fr7v).
+        const count = 3000;
+        let dirty = '<x>';
+        let expected = '';
+        for (let i = 0; i < count; i++) {
+          dirty += '<i>' + i + '</i>';
+          expected += '<i>' + i + '</i>';
+        }
+
+        assert.equal(DOMPurify.sanitize(dirty + '</x>tail'), expected + 'tail');
+
+        const root = document.createElement('div');
+        root.innerHTML = '<b>head</b>' + dirty + '</x>';
+        DOMPurify.sanitize(root, { IN_PLACE: true });
+        assert.equal(root.innerHTML, '<b>head</b>' + expected);
+      }
+    );
+
+    QUnit.test(
       'KEEP_CONTENT=false drops content of stripped tags',
       (assert) => {
         assert.equal(
@@ -225,6 +248,47 @@
           }),
           '<input>'
         );
+      }
+    );
+
+    // Reads that fell through to a polluted Object.prototype
+    // (GHSA-jjh2-wf8h-9r64).
+    QUnit.test(
+      'polluted Object.prototype.base does not widen ALLOWED_TAGS or ALLOWED_ATTR',
+      (assert) => {
+        const dirty = '<img src=x onerror=alert(1)><b title="t">ok</b>';
+        const config = { ALLOWED_TAGS: ['b'], ALLOWED_ATTR: ['title'] };
+        let clean;
+        // eslint-disable-next-line no-extend-native
+        Object.prototype.base = { img: true, src: true, onerror: true };
+        try {
+          clean = DOMPurify.sanitize(dirty, config);
+        } finally {
+          delete Object.prototype.base;
+        }
+
+        assert.equal(clean, '<b title="t">ok</b>');
+      }
+    );
+
+    QUnit.test(
+      'polluted Object.prototype.element does not break IN_PLACE',
+      (assert) => {
+        const root = document.createElement('div');
+        root.innerHTML = '<b onclick="alert(1)">x</b>';
+        let error = null;
+        // eslint-disable-next-line no-extend-native
+        Object.prototype.element = 1;
+        try {
+          DOMPurify.sanitize(root, { IN_PLACE: true });
+        } catch (e) {
+          error = e;
+        } finally {
+          delete Object.prototype.element;
+        }
+
+        assert.equal(error, null);
+        assert.equal(root.innerHTML, '<b>x</b>');
       }
     );
 
@@ -1833,6 +1897,76 @@
     );
 
     QUnit.test(
+      'uponSanitizeAttribute: an attribute removed by the hook is not written back',
+      (assert) => {
+        DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+          if (data.attrName === 'title') {
+            node.removeAttribute('title');
+          }
+        });
+
+        try {
+          assert.strictEqual(
+            DOMPurify.sanitize('<p title="  padded  ">x</p>'),
+            '<p>x</p>',
+            'value normalization does not resurrect a removed attribute'
+          );
+          assert.strictEqual(
+            DOMPurify.sanitize('<p title="{{1+1}}">x</p>', {
+              SAFE_FOR_TEMPLATES: true,
+            }),
+            '<p>x</p>',
+            'template scrubbing does not resurrect a removed attribute'
+          );
+
+          DOMPurify.removeHook('uponSanitizeAttribute');
+          DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+            if (data.attrName === 'id') {
+              node.removeAttribute('id');
+            }
+          });
+          assert.strictEqual(
+            DOMPurify.sanitize('<p id="x">x</p>', {
+              SANITIZE_NAMED_PROPS: true,
+            }),
+            '<p>x</p>',
+            'SANITIZE_NAMED_PROPS does not resurrect a removed attribute'
+          );
+        } finally {
+          DOMPurify.removeHook('uponSanitizeAttribute');
+        }
+      }
+    );
+
+    QUnit.test(
+      'attributes are still sanitized when Attr.ownerElement is unavailable',
+      (assert) => {
+        DOMPurify.addHook('beforeSanitizeAttributes', (node) => {
+          if (!node.attributes) {
+            return;
+          }
+          for (let i = 0; i < node.attributes.length; i++) {
+            Object.defineProperty(node.attributes[i], 'ownerElement', {
+              value: undefined,
+            });
+          }
+        });
+
+        try {
+          assert.strictEqual(
+            DOMPurify.sanitize(
+              '<img src=x onerror=alert(1)><a href="javascript:alert(1)" onclick=alert(2)>k</a>'
+            ),
+            '<img src="x"><a>k</a>',
+            'attributes are validated without ownerElement'
+          );
+        } finally {
+          DOMPurify.removeHook('beforeSanitizeAttributes');
+        }
+      }
+    );
+
+    QUnit.test(
       'a nested sanitize() call keeps a persistent setConfig() intact',
       (assert) => {
         const dirty =
@@ -1928,6 +2062,60 @@
           '<b>a</b>w',
           'gone in the next call'
         );
+      }
+    );
+
+    QUnit.test(
+      'IN_PLACE: failing closed also empties the shadow root of the root itself',
+      (assert) => {
+        const build = (tag) => {
+          const host = document.createElement(tag);
+          if (typeof host.attachShadow !== 'function') {
+            return null;
+          }
+
+          const shadow = host.attachShadow({ mode: 'open' });
+          const img = document.createElement('img');
+          img.setAttribute('onerror', 'alert(1)');
+          shadow.appendChild(img);
+          host.appendChild(document.createElement('p'));
+          return { host, shadow, img };
+        };
+
+        if (!build('div')) {
+          assert.ok(true, 'no shadow DOM in this engine; skipping');
+          return;
+        }
+
+        // A hook that throws mid-walk
+        const thrown = build('div');
+        DOMPurify.addHook('uponSanitizeElement', (node) => {
+          if (node.nodeName === 'IMG') {
+            throw new Error('boom');
+          }
+        });
+        try {
+          assert.throws(() =>
+            DOMPurify.sanitize(thrown.host, { IN_PLACE: true })
+          );
+        } finally {
+          DOMPurify.removeHook('uponSanitizeElement');
+        }
+
+        assert.strictEqual(thrown.host.childNodes.length, 0);
+        assert.strictEqual(thrown.shadow.childNodes.length, 0);
+        assert.strictEqual(thrown.img.hasAttribute('onerror'), false);
+
+        // A root that is rejected before the walk
+        const rejected = build('section');
+        assert.throws(() =>
+          DOMPurify.sanitize(rejected.host, {
+            IN_PLACE: true,
+            FORBID_TAGS: ['section'],
+          })
+        );
+        assert.strictEqual(rejected.shadow.childNodes.length, 0);
+        assert.strictEqual(rejected.img.hasAttribute('onerror'), false);
       }
     );
 
@@ -2351,15 +2539,218 @@
       }
     );
 
-    QUnit.test('mXSS probe still removes elements below the body', (assert) => {
+    QUnit.test('element holding only text and a comment is kept', (assert) => {
+      [
+        ['<p><!--x-->&lt;99</p>', '<p>&lt;99</p>'],
+        ['<p>&lt;<!--x-->b</p>', '<p>&lt;b</p>'],
+        ['<p>a<!--x--> &lt;b&gt; <!--y--></p>', '<p>a &lt;b&gt; </p>'],
+        [
+          '<table><tr><td><!--x-->&lt;5 mg<!--y--></td></tr></table>',
+          '<table><tbody><tr><td>&lt;5 mg</td></tr></tbody></table>',
+        ],
+        // The comment itself is still checked
+        ['<p><!--<img src=x onerror=alert(1)>-->&lt;b</p>', '<p>&lt;b</p>'],
+      ].forEach(([dirty, expected]) => {
+        assert.equal(DOMPurify.sanitize(dirty), expected);
+        assert.equal(
+          DOMPurify.sanitize(`<html><body>${dirty}</body></html>`, {
+            WHOLE_DOCUMENT: true,
+          }),
+          `<html><head></head><body>${expected}</body></html>`
+        );
+      });
       assert.equal(
-        DOMPurify.sanitize(
-          '<html><body><p><!-- x -->Reply to &lt;a@b.c&gt;</p></body></html>',
-          { WHOLE_DOCUMENT: true }
-        ),
-        '<html><head></head><body></body></html>'
+        DOMPurify.sanitize('<p><!--x-->&lt;99</p>', { ADD_TAGS: ['#comment'] }),
+        '<p><!--x-->&lt;99</p>'
+      );
+      assert.equal(
+        DOMPurify.sanitize('<p><!--<b>-->&lt;99</p>', {
+          ADD_TAGS: ['#comment'],
+        }),
+        '<p>&lt;99</p>'
       );
     });
+
+    QUnit.test(
+      'comment does not hide unescaped markup from the mXSS probe',
+      (assert) => {
+        const { document } = window;
+        ['style', 'xmp'].forEach((tag) => {
+          [
+            `</${tag}><img src=x onerror=alert(1)>`,
+            '</style>',
+            '<!--',
+            '<!--x-->',
+            '<b',
+          ].forEach((text) => {
+            const element = document.createElement(tag);
+            element.appendChild(document.createComment('x'));
+            element.appendChild(document.createTextNode(text));
+            element.appendChild(document.createComment('<b'));
+            const div = document.createElement('div');
+            div.appendChild(document.createElement('i'));
+            div.appendChild(element);
+            assert.equal(
+              DOMPurify.sanitize(div, { ADD_TAGS: [tag, '#comment'] }),
+              '<div><i></i></div>',
+              `${tag}: ${text}`
+            );
+          });
+        });
+      }
+    );
+
+    QUnit.test('comments do not let known mXSS vectors through', (assert) => {
+      const { document } = window;
+      const comment = '<!--x-->';
+      [
+        [
+          '<listing>',
+          '&lt;img onerror="alert(1);//" ',
+          'src=x&gt;',
+          '<t t></listing>',
+        ],
+        [
+          '<svg></p><title>',
+          '<template><style>',
+          '',
+          '</title><img src=x onerror=alert(1)>',
+        ],
+      ].forEach(([open, first, second, close]) => {
+        [
+          open + first + second + close,
+          open + comment + first + second + close,
+          open + first + comment + second + close,
+          open + first + second + comment + close,
+          open + comment + first + comment + second + comment + close,
+        ].forEach((dirty) => {
+          [
+            {},
+            { ADD_TAGS: ['#comment'] },
+            { ADD_TAGS: ['#comment', 'listing', 't', 'template'] },
+          ].forEach((config) => {
+            // Parsed twice, as a mutation would show in the second pass
+            const div = document.implementation
+              .createHTMLDocument('')
+              .createElement('div');
+            div.innerHTML = DOMPurify.sanitize(dirty, config);
+            div.innerHTML = String(div.innerHTML);
+            assert.equal(
+              div.querySelectorAll('[onerror]').length,
+              0,
+              `${dirty} -> ${div.innerHTML}`
+            );
+          });
+        });
+      });
+    });
+
+    QUnit.test(
+      'template with direct text and comment children has its content sanitized',
+      (assert) => {
+        const { document } = window;
+        const template = document.createElement('template');
+        template.innerHTML = '<b>ok</b><img src=x onerror=alert(1)>';
+        template.appendChild(document.createComment('x'));
+        template.appendChild(
+          document.createTextNode('<img src=x onerror=alert(2)>')
+        );
+        const div = document.createElement('div');
+        div.appendChild(document.createElement('i'));
+        div.appendChild(template);
+        const clean = DOMPurify.sanitize(div, { ADD_TAGS: ['#comment'] });
+        assert.equal(
+          clean,
+          '<div><i></i><template><b>ok</b><img src="x"></template></div>'
+        );
+      }
+    );
+
+    QUnit.test('allowed comment inside title and textarea', (assert) => {
+      const { document } = window;
+      ['title', 'textarea'].forEach((tag) => {
+        const config = { ADD_TAGS: [tag, '#comment'] };
+        // The parser reads it as text, which serializes escaped
+        assert.equal(
+          DOMPurify.sanitize(`<i></i><${tag}><!--x-->&lt;b</${tag}>`, config),
+          `<i></i><${tag}>&lt;!--x--&gt;&lt;b</${tag}>`
+        );
+        // A comment node in there exists only in trees built through the DOM
+        const element = document.createElement(tag);
+        element.appendChild(document.createComment('x'));
+        element.appendChild(document.createTextNode('<b'));
+        const div = document.createElement('div');
+        div.appendChild(element);
+        assert.equal(
+          DOMPurify.sanitize(div, config),
+          `<div><${tag}><!--x-->&lt;b</${tag}></div>`
+        );
+        element.insertBefore(
+          document.createComment(`</${tag}><img src=x onerror=alert(1)>`),
+          element.firstChild
+        );
+        assert.notOk(/onerror/.test(DOMPurify.sanitize(div, config)));
+      });
+    });
+
+    QUnit.test(
+      'IN_PLACE leaves no armed copy of an element holding a comment',
+      (assert) => {
+        const { document } = window;
+        const done = assert.async();
+        window.probeCopyFired = false;
+        const div = document.createElement('div');
+        div.innerHTML =
+          '<video src="data:," onerror="window.probeCopyFired = true">' +
+          '<!--x-->&lt;b</video>';
+        DOMPurify.sanitize(div, { IN_PLACE: true });
+        assert.equal(div.innerHTML, '<video src="data:,">&lt;b</video>');
+        setTimeout(() => {
+          assert.notOk(window.probeCopyFired);
+          delete window.probeCopyFired;
+          done();
+        }, 200);
+      }
+    );
+
+    QUnit.test(
+      'IN_PLACE copies no element out of a form clobbering firstElementChild',
+      (assert) => {
+        const { document } = window;
+        const done = assert.async();
+        window.probeCopyFired = false;
+        const div = document.createElement('div');
+        div.innerHTML =
+          '<form><!--x-->&lt;b<input name="firstElementChild">' +
+          '<input name="firstElementChild">' +
+          '<img src="data:," onerror="window.probeCopyFired = true"></form>';
+        DOMPurify.sanitize(div, { IN_PLACE: true });
+        assert.notOk(/onerror/.test(div.innerHTML));
+        setTimeout(() => {
+          assert.notOk(window.probeCopyFired);
+          delete window.probeCopyFired;
+          done();
+        }, 200);
+      }
+    );
+
+    QUnit.test(
+      'unescaped markup in noscript is found next to a comment IN_PLACE',
+      (assert) => {
+        const { document } = window;
+        const noscript = document.createElement('noscript');
+        noscript.appendChild(document.createComment('x'));
+        noscript.appendChild(document.createTextNode('<b'));
+        const div = document.createElement('div');
+        div.appendChild(noscript);
+        const raw = noscript.innerHTML === '<!--x--><b';
+        DOMPurify.sanitize(div, {
+          IN_PLACE: true,
+          ADD_TAGS: ['noscript', '#comment'],
+        });
+        assert.equal(div.querySelectorAll('noscript').length, 0);
+      }
+    );
 
     // =======================================================================
     // Config: RETURN_DOM / RETURN_DOM_FRAGMENT
@@ -2606,6 +2997,57 @@
           root.querySelector('svg'),
           'a parent posing as <mtext> does not admit an SVG child'
         );
+      }
+    );
+
+    // A changed value is written back by name. In an HTML document that
+    // misses a case-preserved name and used to leave the original in place
+    // next to a lowercase copy (GHSA-rx95-p69q-c54q).
+    QUnit.test(
+      'changed value of a case-preserved attribute replaces the original',
+      (assert) => {
+        const parse = (body) =>
+          new window.DOMParser().parseFromString(
+            '<div xmlns="http://www.w3.org/1999/xhtml">' + body + '</div>',
+            'application/xhtml+xml'
+          ).documentElement;
+        const reparse = (html) => {
+          const host = document.createElement('div');
+          host.innerHTML = html;
+          return host.querySelector('a');
+        };
+
+        const purify = DOMPurify(window);
+        purify.addHook('uponSanitizeAttribute', (_node, hookEvent) => {
+          if (
+            hookEvent.attrName === 'href' &&
+            /^javascript:/i.test(hookEvent.attrValue)
+          ) {
+            hookEvent.attrValue = '#blocked';
+          }
+        });
+        let clean = purify.sanitize(
+          parse('<a HREF="javascript:alert(1)">x</a>')
+        );
+        assert.notOk(/javascript:/i.test(clean), 'hook rewrite: ' + clean);
+        assert.equal(reparse(clean).getAttribute('href'), '#blocked');
+        assert.equal(reparse(clean).attributes.length, 1);
+        assert.equal(purify.removed.length, 0, 'no removal recorded');
+
+        clean = purify.sanitize(
+          parse('<a HREF="javascript:alert(1)" href="https://a.test/">x</a>')
+        );
+        assert.notOk(/javascript:/i.test(clean), 'both spellings: ' + clean);
+        assert.equal(reparse(clean).attributes.length, 1);
+
+        clean = DOMPurify.sanitize(parse('<a TITLE="{{1+1}}">x</a>'), {
+          SAFE_FOR_TEMPLATES: true,
+        });
+        assert.notOk(/\{\{/.test(clean), 'template scrub: ' + clean);
+
+        clean = DOMPurify.sanitize(parse('<a HREF=" https://a.test/ ">x</a>'));
+        assert.equal(reparse(clean).attributes.length, 1, 'trim: ' + clean);
+        assert.equal(reparse(clean).getAttribute('href'), 'https://a.test/');
       }
     );
 
@@ -4063,6 +4505,124 @@
     );
 
     QUnit.test(
+      'IN_PLACE: a root allowed by ADD_TAGS predicate or CUSTOM_ELEMENT_HANDLING is kept',
+      (assert) => {
+        const byPredicate = document.createElement('my-widget');
+        byPredicate.innerHTML = '<img onerror="alert(1)">ok';
+        const ret = DOMPurify.sanitize(byPredicate, {
+          IN_PLACE: true,
+          ADD_TAGS: (tagName) => tagName === 'my-widget',
+        });
+        assert.strictEqual(ret, byPredicate, 'predicate: same node returned');
+        assert.equal(
+          byPredicate.innerHTML,
+          '<img>ok',
+          'predicate: root kept and children sanitized'
+        );
+
+        const byHandling = document.createElement('x-card');
+        byHandling.setAttribute('data-ok', '1');
+        byHandling.setAttribute('onclick', 'alert(1)');
+        byHandling.innerHTML = '<img onerror="alert(2)">ok';
+        DOMPurify.sanitize(byHandling, {
+          IN_PLACE: true,
+          CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^x-/ },
+        });
+        assert.equal(
+          byHandling.outerHTML,
+          '<x-card data-ok="1"><img>ok</x-card>',
+          'custom element handling: root kept and attributes sanitized'
+        );
+      }
+    );
+
+    QUnit.test(
+      'IN_PLACE: roots that only custom element handling would admit are still rejected',
+      (assert) => {
+        const assertRejects = (root, options, expected) => {
+          const img = document.createElement('img');
+          img.setAttribute('onerror', 'alert(1)');
+          root.appendChild(img);
+
+          assert.throws(() => DOMPurify.sanitize(root, options), expected);
+          assert.strictEqual(root.childNodes.length, 0, 'root emptied');
+          assert.strictEqual(
+            root.getAttribute('onclick'),
+            null,
+            'root attribute stripped'
+          );
+          assert.strictEqual(
+            img.getAttribute('onerror'),
+            null,
+            'descendant attribute stripped'
+          );
+        };
+
+        const forbiddenViaHandling = document.createElement('x-banned');
+        forbiddenViaHandling.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          forbiddenViaHandling,
+          {
+            IN_PLACE: true,
+            FORBID_TAGS: ['x-banned'],
+            CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^x-/ },
+          },
+          /root node is forbidden/
+        );
+
+        const forbiddenViaPredicate = document.createElement('my-widget');
+        forbiddenViaPredicate.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          forbiddenViaPredicate,
+          {
+            IN_PLACE: true,
+            FORBID_TAGS: ['my-widget'],
+            ADD_TAGS: (tagName) => tagName === 'my-widget',
+          },
+          /root node is forbidden/
+        );
+
+        const svgCustomElement = document.createElementNS(
+          'http://www.w3.org/2000/svg',
+          'x-card'
+        );
+        svgCustomElement.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          svgCustomElement,
+          {
+            IN_PLACE: true,
+            CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^x-/ },
+          },
+          /root node is forbidden/
+        );
+
+        const reservedName = document.createElement('font-face');
+        reservedName.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          reservedName,
+          {
+            IN_PLACE: true,
+            CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^font-/ },
+          },
+          /root node is forbidden/
+        );
+
+        const throwingPredicate = document.createElement('my-widget');
+        throwingPredicate.setAttribute('onclick', 'alert(1)');
+        assertRejects(
+          throwingPredicate,
+          {
+            IN_PLACE: true,
+            ADD_TAGS: () => {
+              throw new Error('predicate failed');
+            },
+          },
+          /predicate failed/
+        );
+      }
+    );
+
+    QUnit.test(
       'IN_PLACE: a tree that keeps changing behind the walker fails closed',
       (assert) => {
         // A hook that, for every node it sees, moves one node it has not seen
@@ -4438,6 +4998,37 @@
         `no on-handler on <FONT-FACE>: ${clean}`
       );
     });
+
+    QUnit.test(
+      'A prefixed XML element has to be allowed by its local name too',
+      (assert) => {
+        const dirty =
+          '<div xmlns="http://www.w3.org/1999/xhtml" ' +
+          'xmlns:item="http://www.w3.org/1999/xhtml">' +
+          '<item:script>alert(1)</item:script><item:p>ok</item:p></div>';
+        const configs = [
+          { ADD_TAGS: (tagName) => tagName.startsWith('item') },
+          { ADD_TAGS: ['item:script', 'item:p'] },
+          {
+            ADD_TAGS: (tagName) => tagName.startsWith('item'),
+            FORBID_TAGS: ['script'],
+          },
+        ];
+
+        configs.forEach((config) => {
+          const clean = DOMPurify.sanitize(dirty, {
+            ...config,
+            PARSER_MEDIA_TYPE: 'application/xhtml+xml',
+            RETURN_DOM: true,
+          });
+          const names = Array.from(clean.querySelectorAll('*')).map(
+            (element) => element.localName
+          );
+          assert.notOk(names.includes('script'), names.join());
+          assert.ok(names.includes('p'), names.join());
+        });
+      }
+    );
 
     QUnit.test('reserved-name check is case-insensitive (XHTML)', (assert) => {
       // In application/xhtml+xml mode, tag names keep their case. The
@@ -6004,16 +6595,13 @@
     );
 
     QUnit.test(
-      'the mXSS probe still removes elements below a body node',
+      'an element holding only text and a comment is kept below a body node',
       (assert) => {
         const body = new window.DOMParser().parseFromString(
           '<p><!-- x -->Reply to &lt;a@b.c&gt;</p>',
           'text/html'
         ).body;
-        assert.equal(DOMPurify.sanitize(body), '');
-        assert.ok(
-          DOMPurify.removed.some((entry) => entry.element.nodeName === 'P')
-        );
+        assert.equal(DOMPurify.sanitize(body), '<p>Reply to &lt;a@b.c&gt;</p>');
       }
     );
 
@@ -9896,6 +10484,181 @@
           DOMPurify.sanitize(dirty),
           '<select><button></button><option selected=""><img src="x"></option></select>',
           'the default still removes the element'
+        );
+      }
+    );
+
+    QUnit.test(
+      'SAFE_FOR_TEMPLATES: text under an IN_PLACE table root cannot join on a reparse',
+      (assert) => {
+        const table = document.createElement('table');
+        table.innerHTML =
+          '{<tbody><tr><td>q</td></tr></tbody>{alert(1)}' +
+          '<tbody><tr><td>r</td></tr></tbody>}';
+
+        DOMPurify.sanitize(table, {
+          SAFE_FOR_TEMPLATES: true,
+          IN_PLACE: true,
+        });
+
+        const host = document.createElement('div');
+        host.innerHTML = table.outerHTML;
+        assert.notOk(/{{|}}/.test(host.innerHTML), host.innerHTML);
+        assert.strictEqual(host.querySelectorAll('td').length, 2);
+      }
+    );
+
+    /*
+     * A table part with no <table> above it. Nesting past the parser's depth
+     * limit attaches <x> to the <tr> instead of the <td>; once <x> is removed
+     * its text sits directly in the row. Parsed again, the parser appends
+     * that text to the end of the template content, where the fragments join
+     * behind the cells that separated them.
+     */
+    QUnit.test(
+      'SAFE_FOR_TEMPLATES: text between bare table parts cannot join on a reparse',
+      (assert) => {
+        const marker = /\{\{|\}\}|\$\{|<%|%>/;
+        const payload =
+          '<template><tr>' +
+          '<td><x>{</x></td><td>q</td>' +
+          "<td><x>{$emit.constructor('alert(1)')()}</x></td><td>q</td>" +
+          '<td><x>}</x></td>' +
+          '</tr></template>';
+        const dirty = [];
+        for (let depth = 504; depth <= 512; depth++) {
+          dirty.push('<x>'.repeat(depth) + payload);
+        }
+
+        // Chrome's declarative patching builds the same tree without nesting
+        dirty.push(
+          'z<template for="n"><tr><?marker name="m"><template for="m">' +
+            "{<td>q</td>{$emit.constructor('alert(1)')()}<td>q</td>}" +
+            '</template></tr></template>'
+        );
+
+        dirty.forEach((input) => {
+          const clean = DOMPurify.sanitize(input, { SAFE_FOR_TEMPLATES: true });
+          assert.notOk(marker.test(clean), 'no marker in the output');
+
+          const div = document.createElement('div');
+          div.innerHTML = clean;
+          assert.notOk(marker.test(div.innerHTML), 'none after innerHTML');
+
+          const template = document.createElement('template');
+          template.innerHTML = clean;
+          assert.notOk(
+            marker.test(template.innerHTML),
+            'none when parsed inside a template'
+          );
+        });
+      }
+    );
+
+    /*
+     * #1814 skipped validation once a hook had detached the attribute it was
+     * called for. A hook that removes the attribute and sets it again detaches
+     * the original node as well, which left the new one unvalidated.
+     */
+    QUnit.test(
+      'an attribute a hook removed and added back is still validated',
+      (assert) => {
+        DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+          if (data.attrName === 'href') {
+            const value = node.getAttribute('href');
+            node.removeAttribute('href');
+            node.setAttribute('href', value);
+          }
+        });
+        let clean;
+        try {
+          clean = DOMPurify.sanitize(
+            '<a href="javascript:alert(1)">x</a><a href="https://example.com/">y</a>'
+          );
+        } finally {
+          DOMPurify.removeAllHooks();
+        }
+
+        assert.equal(clean, '<a>x</a><a href="https://example.com/">y</a>');
+      }
+    );
+
+    QUnit.test(
+      'an attribute a hook removed for good stays removed',
+      (assert) => {
+        DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+          if (data.attrName === 'title') {
+            node.removeAttribute('title');
+          }
+        });
+        let clean;
+        try {
+          clean = DOMPurify.sanitize(
+            '<a title=" x " href="https://example.com/">y</a>'
+          );
+        } finally {
+          DOMPurify.removeAllHooks();
+        }
+
+        assert.equal(clean, '<a href="https://example.com/">y</a>');
+      }
+    );
+
+    /*
+     * SAFE_FOR_TEMPLATES scrubs text and attribute values. Element and
+     * attribute names reach the output unchanged, so a name admitted by an
+     * ADD_TAGS or ADD_ATTR function, or by a custom element's
+     * attributeNameCheck, could carry a whole expression.
+     */
+    QUnit.test(
+      'SAFE_FOR_TEMPLATES: no template expression in element or attribute names',
+      (assert) => {
+        const marker = /\{\{|\}\}|\$\{|<%|%>/;
+        const startsWithX = (name) => name.indexOf('x-') === 0;
+        const customElements = {
+          tagNameCheck: /^foo-/,
+          attributeNameCheck: /baz/,
+        };
+        [
+          [
+            "<x-{{constructor.constructor('alert(1)')()}}>t</x-{{constructor.constructor('alert(1)')()}}>",
+            { ADD_TAGS: startsWithX },
+          ],
+          ['<x-a<%=7*7%>t', { ADD_TAGS: startsWithX }],
+          ['<x-a%>t</x-a%>', { ADD_TAGS: startsWithX }],
+          [
+            "<b x-{{constructor.constructor('alert(1)')()}}=1>t</b>",
+            { ADD_ATTR: startsWithX },
+          ],
+          ['<b x-<%=7*7%>t</b>', { ADD_ATTR: startsWithX }],
+          [
+            "<foo-bar {{constructor.constructor('alert(1)')()}}baz=1>t</foo-bar>",
+            { CUSTOM_ELEMENT_HANDLING: customElements },
+          ],
+          [
+            '<foo-bar ${alert(1)}baz=1>t</foo-bar>',
+            { CUSTOM_ELEMENT_HANDLING: customElements },
+          ],
+          [
+            '<foo-bar baz<%=7*7%>t</foo-bar>',
+            { CUSTOM_ELEMENT_HANDLING: customElements },
+          ],
+        ].forEach(([dirty, config]) => {
+          const clean = DOMPurify.sanitize(dirty, {
+            ...config,
+            SAFE_FOR_TEMPLATES: true,
+          });
+          assert.notOk(marker.test(clean), `${dirty} => ${clean}`);
+        });
+
+        // Ordinary names are untouched
+        assert.equal(
+          DOMPurify.sanitize('<foo-bar my-baz="1" x-y="2">t</foo-bar>', {
+            SAFE_FOR_TEMPLATES: true,
+            CUSTOM_ELEMENT_HANDLING: customElements,
+            ADD_ATTR: startsWithX,
+          }),
+          '<foo-bar my-baz="1" x-y="2">t</foo-bar>'
         );
       }
     );
