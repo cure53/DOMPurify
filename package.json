@@ -189,15 +189,15 @@
       "minimatch": "^11.0.3"
     },
     "babel-plugin-istanbul": {
-      "glob": "^14.0.3",
+      "glob": "^15.0.5",
       "minimatch": "^11.0.3"
     },
     "nyc": {
-      "glob": "^14.0.3",
+      "glob": "^15.0.5",
       "minimatch": "^11.0.3"
     },
     "rimraf@^6.0.1": {
-      "glob": "^14.0.3"
+      "glob": "^15.0.5"
     },
     "eslint": {
       "file-entry-cache": "^8.0.0"
