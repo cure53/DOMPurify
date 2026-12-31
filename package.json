@@ -131,7 +131,7 @@
     "cross-env": "^10.1.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-prettier": "^5.5.7",
-    "fast-check": "^4.10.1",
+    "fast-check": "^5.0.1",
     "happy-dom": "^21.0.1",
     "husky": "^9.1.0",
     "jquery": "^3.6.0",
@@ -152,7 +152,7 @@
   },
   "name": "dompurify",
   "description": "DOMPurify is a DOM-only, super-fast, uber-tolerant XSS sanitizer for HTML, MathML and SVG. It runs as JavaScript and works in all modern browsers, as well as in Node.js (via jsdom). DOMPurify is written by security people who have vast background in web attacks and XSS. Fear not.",
-  "version": "3.5.2",
+  "version": "3.5.3",
   "directories": {
     "test": "test"
   },
@@ -182,21 +182,22 @@
   "overrides": {
     "js-yaml": "^4.2.0",
     "purify-edge": {
-      "dompurify": "3.5.1"
+      "dompurify": "3.5.1",
+      "parse5": "^8.1.1"
     },
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.3"
     },
     "babel-plugin-istanbul": {
-      "glob": "^14.0.3",
+      "glob": "^15.0.5",
       "minimatch": "^11.0.3"
     },
     "nyc": {
-      "glob": "^14.0.3",
+      "glob": "^15.0.5",
       "minimatch": "^11.0.3"
     },
     "rimraf@^6.0.1": {
-      "glob": "^14.0.3"
+      "glob": "^15.0.5"
     },
     "eslint": {
       "file-entry-cache": "^8.0.0"

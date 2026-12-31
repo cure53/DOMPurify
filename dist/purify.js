@@ -1,4 +1,4 @@
-/*! @license DOMPurify 3.5.2 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.2/LICENSE */
+/*! @license DOMPurify 3.5.3 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.3/LICENSE */
 (function(global, factory) {
 	typeof exports === "object" && typeof module !== "undefined" ? module.exports = factory() : typeof define === "function" && define.amd ? define([], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, global.DOMPurify = factory());
 })(this, function() {
@@ -94,16 +94,9 @@
 	}, AsyncGenerator.prototype.return = function(e) {
 		return this._invoke("return", e);
 	};
-	const entries = Object.entries;
-	const objectKeys = Object.keys;
-	const setPrototypeOf = Object.setPrototypeOf;
-	const getPrototypeOf = Object.getPrototypeOf;
-	const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
-	const freeze = Object.freeze;
-	const seal = Object.seal;
-	const create = Object.create;
-	const apply = Reflect.apply;
-	const construct = Reflect.construct;
+	const entries = Object.entries, objectKeys = Object.keys, setPrototypeOf = Object.setPrototypeOf, getPrototypeOf = Object.getPrototypeOf, getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+	const freeze = Object.freeze, seal = Object.seal, create = Object.create;
+	const apply = Reflect.apply, construct = Reflect.construct;
 	const NODE_TYPE = {
 		element: 1,
 		text: 3,
@@ -972,6 +965,7 @@
 	const SELF_CLOSING_TAG = seal(/\/>/i);
 	const ATTR_VALUE_BREAKOUT = seal(/((--!?|])>)|<\/(style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)/i);
 	const LEADING_WHITESPACE = seal(/^[\r\n\t ]+/);
+	const TMPL_NAME_CHARS = seal(/[{}$%<]/);
 	/**
 	* What the in-place machinery needs from the DOMPurify instance it serves.
 	* The DOM accessors are the instance's cached, clobber-safe ones. The
@@ -988,7 +982,7 @@
 	* @returns the in-place helpers
 	*/
 	function createInPlaceSanitizer(env) {
-		const getAttributes = env.getAttributes, getChildNodes = env.getChildNodes, getParentNode = env.getParentNode, getShadowRoot = env.getShadowRoot, removeChild = env.removeChild, MutationObserver = env.MutationObserver, readNodeType = env.readNodeType, readNodeName = env.readNodeName, isDocumentFragment = env.isDocumentFragment, stripAttributeNode = env.stripAttributeNode, isPatchLinkageAttribute = env.isPatchLinkageAttribute, transformCase = env.transformCase, isAllowedAttribute = env.isAllowedAttribute, isSafeForXml = env.isSafeForXml, getRemoved = env.getRemoved, createNodeIterator = env.createNodeIterator, sanitizeNode = env.sanitizeNode, runShadowNodeHooks = env.runShadowNodeHooks;
+		const getAttributes = env.getAttributes, getAttributeNode = env.getAttributeNode, getChildNodes = env.getChildNodes, getLastChild = env.getLastChild, getPreviousSibling = env.getPreviousSibling, getParentNode = env.getParentNode, getShadowRoot = env.getShadowRoot, removeChild = env.removeChild, MutationObserver = env.MutationObserver, readNodeType = env.readNodeType, readNodeName = env.readNodeName, isDocumentFragment = env.isDocumentFragment, stripAttributeNode = env.stripAttributeNode, isPatchLinkageAttribute = env.isPatchLinkageAttribute, transformCase = env.transformCase, isAllowedAttribute = env.isAllowedAttribute, isSafeForXml = env.isSafeForXml, getRemoved = env.getRemoved, createNodeIterator = env.createNodeIterator, sanitizeNode = env.sanitizeNode, runShadowNodeHooks = env.runShadowNodeHooks;
 		let visitedNodes = null;
 		let returnCounts = null;
 		const saveTracking = function saveTracking() {
@@ -1025,8 +1019,11 @@
 					const shadowRoot = getShadowRoot(node);
 					if (isDocumentFragment(shadowRoot)) stack.push(shadowRoot);
 				}
-				const childNodes = getChildNodes(node);
-				if (childNodes) for (let i = childNodes.length - 1; i >= 0; --i) stack.push(childNodes[i]);
+				let child = getLastChild(node);
+				while (child) {
+					stack.push(child);
+					child = getPreviousSibling(child);
+				}
 			}
 		};
 		/**
@@ -1057,21 +1054,35 @@
 			});
 		};
 		/**
+		* Removes all children of a node, text and comments included.
+		*
+		* @param parent the node to empty
+		*/
+		const removeChildren = function removeChildren(parent) {
+			const childNodes = getChildNodes(parent);
+			if (childNodes) arrayForEach(arraySlice(childNodes), (child) => {
+				try {
+					removeChild(parent, child);
+				} catch (_) {}
+			});
+		};
+		/**
 		* Fail-closed teardown of an in-place root: strip every disallowed attribute
 		* in the subtree first, so nothing armed is left behind, then remove all
-		* children and the root's own attributes.
+		* children, the root's own attributes and the content of its shadow root.
 		*
 		* @param root the in-place root to empty
 		*/
 		const neutralizeRoot = function neutralizeRoot(root) {
-			neutralizeSubtree(root);
-			const childNodes = getChildNodes(root);
-			if (childNodes) arrayForEach(arraySlice(childNodes), (child) => {
-				try {
-					removeChild(root, child);
-				} catch (_) {}
-			});
-			if (readNodeType(root) === NODE_TYPE.element) stripAttributes(root, false);
+			walkTree(root, (node) => {
+				if (readNodeType(node) === NODE_TYPE.element) stripAttributes(node, true);
+			}, true);
+			removeChildren(root);
+			if (readNodeType(root) === NODE_TYPE.element) {
+				stripAttributes(root, false);
+				const shadowRoot = getShadowRoot(root);
+				if (isDocumentFragment(shadowRoot)) removeChildren(shadowRoot);
+			}
 		};
 		/**
 		* All nodes under `root`, root first, including open shadow roots. Template
@@ -1147,9 +1158,10 @@
 		const neutralizeDiscarded = function neutralizeDiscarded(root, before) {
 			let rootRemoved = false;
 			arrayForEach(getRemoved(), (entry) => {
-				if (entry.element) {
-					rootRemoved = rootRemoved || entry.element === root;
-					neutralizeSubtree(entry.element);
+				if (objectHasOwnProperty(entry, "element")) {
+					const element = entry.element;
+					rootRemoved = rootRemoved || element === root;
+					neutralizeSubtree(element);
 				}
 			});
 			neutralizeEscapedElements(root, before);
@@ -1232,11 +1244,10 @@
 					}
 					if (nodeType === NODE_TYPE.element) {
 						const element = node;
-						const lcTag = transformCase(readNodeName(node));
-						try {
-							if (element.hasAttribute && element.hasAttribute("patchsrc")) element.removeAttribute("patchsrc");
-							if (element.hasAttribute && element.hasAttribute("for") && isPatchLinkageAttribute("for", lcTag)) element.removeAttribute("for");
-						} catch (_) {}
+						const patchsrc = getAttributeNode(element, "patchsrc");
+						if (patchsrc) stripAttributeNode(element, patchsrc, "patchsrc");
+						const linkage = getAttributeNode(element, "for");
+						if (linkage && isPatchLinkageAttribute("for", transformCase(readNodeName(node)))) stripAttributeNode(element, linkage, "for");
 					}
 					return true;
 				});
@@ -1360,7 +1371,8 @@
 	* @returns a fresh set built from cfg[key], or the fallback
 	*/
 	const _resolveSetOption = function _resolveSetOption(cfg, key, fallback, options) {
-		return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key]) ? addToSet(options.base ? cloneSet(options.base) : {}, cfg[key], options.transform) : fallback;
+		const base = objectHasOwnProperty(options, "base") ? options.base : null;
+		return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key]) ? addToSet(base ? cloneSet(base) : {}, cfg[key], options.transform) : fallback;
 	};
 	/**
 	* Resolve an object-valued configuration option.
@@ -1377,7 +1389,7 @@
 	function createDOMPurify() {
 		let window = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : getGlobal();
 		const DOMPurify = (root) => createDOMPurify(root);
-		DOMPurify.version = "3.5.2";
+		DOMPurify.version = "3.5.3";
 		DOMPurify.removed = [];
 		if (!window || !window.document || window.document.nodeType !== NODE_TYPE.document || !window.Element) {
 			DOMPurify.isSupported = false;
@@ -1389,12 +1401,16 @@
 		const ElementPrototype = Element.prototype;
 		const removeChild = lookupGetter(ElementPrototype, "removeChild");
 		const removeAttributeNode = lookupGetter(ElementPrototype, "removeAttributeNode");
+		const getAttributeNode = lookupGetter(ElementPrototype, "getAttributeNode");
 		const getNextSibling = lookupGetter(ElementPrototype, "nextSibling");
 		const closest = lookupGetter(ElementPrototype, "closest");
 		const getChildNodes = lookupGetter(ElementPrototype, "childNodes");
+		const getLastChild = lookupGetter(ElementPrototype, "lastChild");
+		const getPreviousSibling = lookupGetter(ElementPrototype, "previousSibling");
 		const getParentNode = lookupGetter(ElementPrototype, "parentNode");
 		const getShadowRoot = lookupGetter(ElementPrototype, "shadowRoot");
 		const getAttributes = lookupGetter(ElementPrototype, "attributes");
+		const getLocalName = lookupGetter(ElementPrototype, "localName");
 		const getNodeType = Node && Node.prototype ? lookupGetter(Node.prototype, "nodeType") : null;
 		const getNodeName = Node && Node.prototype ? lookupGetter(Node.prototype, "nodeName") : null;
 		const getOwnerDocument = Node && Node.prototype ? lookupGetter(Node.prototype, "ownerDocument") : null;
@@ -1451,7 +1467,7 @@
 			return defaultTrustedTypesPolicy;
 		};
 		const _document = document, implementation = _document.implementation, createNodeIterator = _document.createNodeIterator, createDocumentFragment = _document.createDocumentFragment, getElementsByTagName = _document.getElementsByTagName;
-		const importNode = originalDocument.importNode;
+		const importNode = originalDocument.importNode, createElementNS = originalDocument.createElementNS;
 		let hooks = _createHooksMap();
 		/**
 		* Expose whether this browser supports running the full DOMPurify.
@@ -1770,12 +1786,28 @@
 			return !ALL_MATHML_TAGS[tagName] && (COMMON_SVG_AND_HTML_ELEMENTS[tagName] || !ALL_SVG_TAGS[tagName]);
 		};
 		/**
+		* An element from an XML parser can carry a prefix: its name reads
+		* "x:script", but in the HTML, SVG and MathML namespaces it is the element
+		* its local name says. That name has to be allowed as well.
+		*
+		* @param element the element to inspect
+		* @returns true if the element hides a disallowed local name
+		*/
+		const _hasDisallowedLocalName = function _hasDisallowedLocalName(element) {
+			const localName = getLocalName(element);
+			if (typeof localName !== "string") return false;
+			const localTag = transformCaseFunc(localName);
+			if (localTag === transformCaseFunc(_readNodeName(element)) || !DEFAULT_ALLOWED_NAMESPACES[_readNamespaceURI(element)]) return false;
+			return Boolean(FORBID_TAGS[localTag] || !ALLOWED_TAGS[localTag] && !(extraTagCheck && extraTagCheck(localTag)));
+		};
+		/**
 		* @param element a DOM element whose namespace is being checked
 		* @returns Return false if the element has a
 		*  namespace that a spec-compliant parser would never
 		*  return. Return true otherwise.
 		*/
 		const _checkValidNamespace = function _checkValidNamespace(element) {
+			if (_hasDisallowedLocalName(element)) return false;
 			const elementNamespace = _readNamespaceURI(element);
 			const tagName = stringToLowerCase(_readNodeName(element));
 			const parentNode = getParentNode(element);
@@ -1833,7 +1865,7 @@
 		*/
 		const _removeAttribute = function _removeAttribute(name, element, attr) {
 			if (!attr) try {
-				attr = element.getAttributeNode(name);
+				attr = getAttributeNode(element, name);
 			} catch (_) {
 				attr = null;
 			}
@@ -1870,7 +1902,10 @@
 		};
 		const inPlaceTree = createInPlaceSanitizer({
 			getAttributes,
+			getAttributeNode,
 			getChildNodes,
+			getLastChild,
+			getPreviousSibling,
 			getParentNode,
 			getShadowRoot,
 			removeChild,
@@ -1980,7 +2015,16 @@
 			});
 		};
 		const TABLE_STRUCTURE = "table,tbody,thead,tfoot,tr,colgroup";
+		const TABLE_PARTS = "caption,col,colgroup,tbody,td,tfoot,th,thead,tr";
 		const TABLE_REORDERING_PARTS = "caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr";
+		const TABLE_ROOTS = addToSet({}, [
+			"table",
+			"tbody",
+			"thead",
+			"tfoot",
+			"tr",
+			"colgroup"
+		]);
 		const TABLE_CONTENT = addToSet({}, [
 			"caption",
 			"colgroup",
@@ -2030,11 +2074,17 @@
 		* @return true if the parser would reorder table content on a reparse
 		*/
 		const _tablePartReorders = function _tablePartReorders(root) {
-			var _root$querySelectorAl2;
+			var _root$querySelectorAl2, _root$querySelectorAl3;
 			if (PARSER_MEDIA_TYPE === "application/xhtml+xml") return false;
-			const parts = (_root$querySelectorAl2 = root.querySelectorAll) === null || _root$querySelectorAl2 === void 0 ? void 0 : _root$querySelectorAl2.call(root, TABLE_REORDERING_PARTS);
-			if (!parts || parts.length === 0) return false;
+			if (_readNodeType(root) === NODE_TYPE.element && TABLE_ROOTS[stringToLowerCase(_readNodeName(root))]) return true;
+			const bareParts = (_root$querySelectorAl2 = root.querySelectorAll) === null || _root$querySelectorAl2 === void 0 ? void 0 : _root$querySelectorAl2.call(root, TABLE_PARTS);
 			let reorders = false;
+			if (bareParts) arrayForEach(bareParts, (part) => {
+				reorders = reorders || !closest(part, "table");
+			});
+			if (reorders) return true;
+			const parts = (_root$querySelectorAl3 = root.querySelectorAll) === null || _root$querySelectorAl3 === void 0 ? void 0 : _root$querySelectorAl3.call(root, TABLE_REORDERING_PARTS);
+			if (!parts || parts.length === 0) return false;
 			arrayForEach(parts, (part) => {
 				if (reorders) return;
 				const parent = getParentNode(part);
@@ -2167,6 +2217,42 @@
 			return literal && typeof currentNode.textContent === "string" && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent);
 		};
 		/**
+		* Whether an element that fails the markup probe still fails it without its
+		* comments, which always serialize as markup. The other children are cloned
+		* into an empty element of the same name, so the engine's own serializer
+		* decides. That element is
+		*  - created and not cloned: with IN_PLACE a copied src and onerror would
+		*    load and fire on the clone, which is never sanitized;
+		*  - created in the same document: noscript text serializes unescaped only
+		*    where scripting is enabled.
+		* Element children are never copied, for the first reason: a form can hide
+		* them from the caller by clobbering firstElementChild.
+		*
+		* @param element an element that fails the probe
+		* @return true if it fails without the comments too
+		*/
+		const _failsProbeWithoutComments = function _failsProbeWithoutComments(element) {
+			const others = [];
+			let hasComment = false;
+			let hasElement = false;
+			arrayForEach(arraySlice(getChildNodes(element)), (child) => {
+				const childType = _readNodeType(child);
+				if (childType === NODE_TYPE.comment) hasComment = true;
+				else if (childType === NODE_TYPE.element) hasElement = true;
+				else arrayPush(others, child);
+			});
+			if (!hasComment || hasElement) return true;
+			try {
+				const copy = createElementNS.call(getOwnerDocument(element), _readNamespaceURI(element), getLocalName(element));
+				arrayForEach(others, (child) => {
+					copy.appendChild(child.cloneNode());
+				});
+				return regExpTest(ELEMENT_MARKUP_PROBE, copy.innerHTML);
+			} catch (_) {
+				return true;
+			}
+		};
+		/**
 		* Structural-threat checks that condemn a node regardless of the
 		* allowlists: mXSS via namespace confusion, risky CSS construction,
 		* processing instructions, markup-bearing comments. Pure predicate;
@@ -2179,9 +2265,10 @@
 		* @return true if the node must be removed
 		*/
 		const _isUnsafeNode = function _isUnsafeNode(currentNode, tagName, nodeType, root) {
-			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
+			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML) && _failsProbeWithoutComments(currentNode)) return true;
 			if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && _isMalformedElement(currentNode, tagName)) return true;
 			if (nodeType === NODE_TYPE.processingInstruction) return true;
+			if (SAFE_FOR_TEMPLATES && nodeType === NODE_TYPE.element && regExpTest(TMPL_NAME_CHARS, tagName)) return true;
 			if (SAFE_FOR_XML && nodeType === NODE_TYPE.comment && regExpTest(COMMENT_UNSAFE, currentNode.data)) return true;
 			return false;
 		};
@@ -2220,8 +2307,8 @@
 				const parentNode = getParentNode(currentNode);
 				const childNodes = getChildNodes(currentNode);
 				if (childNodes && parentNode && currentNode !== root) {
-					const childCount = childNodes.length;
-					for (let i = childCount - 1; i >= 0; --i) parentNode.insertBefore(childNodes[i], getNextSibling(currentNode));
+					const children = arraySlice(childNodes);
+					for (let i = children.length - 1; i >= 0; --i) parentNode.insertBefore(children[i], getNextSibling(currentNode));
 				}
 			}
 			_forceRemove(currentNode);
@@ -2404,6 +2491,7 @@
 		*/
 		const _isUnsafeAttributeValue = function _isUnsafeAttributeValue(name, value) {
 			if (SAFE_FOR_XML && regExpTest(ATTR_VALUE_BREAKOUT, value)) return true;
+			if (SAFE_FOR_TEMPLATES && regExpTest(TMPL_NAME_CHARS, name)) return true;
 			return stringToLowerCase(name) === "attributename" && stringIndexOf(value, "href") !== -1;
 		};
 		/**
@@ -2446,6 +2534,7 @@
 				hookEvent.forceKeepAttr = void 0;
 				_executeHooks(hooks.uponSanitizeAttribute, currentNode, hookEvent);
 				value = hookEvent.attrValue;
+				if (attr.ownerElement === null && !getAttributeNode(currentNode, name)) continue;
 				if (SANITIZE_NAMED_PROPS && (lcName === "id" || lcName === "name") && stringIndexOf(value, SANITIZE_NAMED_PROPS_PREFIX) !== 0) {
 					_removeAttribute(name, currentNode, attr);
 					value = SANITIZE_NAMED_PROPS_PREFIX + value;
@@ -2471,6 +2560,10 @@
 				}
 				value = _applyTrustedTypesToAttribute(lcTag, lcName, namespaceURI, value);
 				if (value !== initValue) {
+					if (!recreatedNamedProp && !namespaceURI && getAttributeNode(currentNode, name) !== attr) {
+						_removeAttribute(name, currentNode, attr);
+						recreatedNamedProp = true;
+					}
 					if (_setAttributeValue(currentNode, name, namespaceURI, value) && recreatedNamedProp) arrayPop(DOMPurify.removed);
 				}
 			}
@@ -2501,9 +2594,9 @@
 		* @param root the walk root or a template's content
 		*/
 		const _sanitizeMirrorCopies = function _sanitizeMirrorCopies(root) {
-			var _root$querySelectorAl3;
+			var _root$querySelectorAl4;
 			if (!ALLOWED_TAGS.selectedcontent && !extraTagCheck) return;
-			const mirrors = (_root$querySelectorAl3 = root.querySelectorAll) === null || _root$querySelectorAl3 === void 0 ? void 0 : _root$querySelectorAl3.call(root, "selectedcontent");
+			const mirrors = (_root$querySelectorAl4 = root.querySelectorAll) === null || _root$querySelectorAl4 === void 0 ? void 0 : _root$querySelectorAl4.call(root, "selectedcontent");
 			if (!mirrors || mirrors.length === 0) return;
 			arrayForEach(arraySlice(mirrors), (mirror) => {
 				const iterator = _createNodeIterator(mirror);
@@ -2559,11 +2652,14 @@
 				}
 				const node = item.node;
 				const isElement = _readNodeType(node) === NODE_TYPE.element;
-				const childNodes = getChildNodes(node);
-				if (childNodes) for (let i = childNodes.length - 1; i >= 0; --i) stack.push({
-					node: childNodes[i],
-					shadow: null
-				});
+				let child = getLastChild(node);
+				while (child) {
+					stack.push({
+						node: child,
+						shadow: null
+					});
+					child = getPreviousSibling(child);
+				}
 				if (isElement) {
 					const rootName = getNodeName ? getNodeName(node) : null;
 					if (typeof rootName === "string" && transformCaseFunc(rootName) === "template") {
@@ -2573,8 +2669,6 @@
 							shadow: null
 						});
 					}
-				}
-				if (isElement) {
 					const sr = getShadowRoot(node);
 					if (_isDocumentFragment(sr)) stack.push({
 						node: null,
@@ -2614,7 +2708,14 @@
 				const nn = _readNodeName(dirty);
 				if (typeof nn === "string") {
 					const tagName = transformCaseFunc(nn);
-					if (!ALLOWED_TAGS[tagName] || FORBID_TAGS[tagName]) {
+					let tagAllowed = Boolean(ALLOWED_TAGS[tagName]) && !FORBID_TAGS[tagName];
+					if (!tagAllowed && !FORBID_TAGS[tagName]) try {
+						tagAllowed = Boolean(extraTagCheck && extraTagCheck(tagName)) || _readNodeType(dirty) === NODE_TYPE.element && _readNamespaceURI(dirty) === HTML_NAMESPACE && _isBasicCustomElement(tagName) && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.tagNameCheck, tagName);
+					} catch (error) {
+						inPlaceTree.failClosed(dirty, inPlaceNodes);
+						throw error;
+					}
+					if (!tagAllowed) {
 						inPlaceTree.failClosed(dirty, inPlaceNodes);
 						throw typeErrorCreate("root node is forbidden and cannot be sanitized in-place");
 					}
@@ -2638,7 +2739,7 @@
 				} else body.appendChild(importedNode);
 				_sanitizeAttachedShadowRoots(body);
 			} else {
-				if (!RETURN_DOM && !SAFE_FOR_TEMPLATES && !WHOLE_DOCUMENT && dirty.indexOf("<") === -1) return _signOutput(dirty);
+				if (!RETURN_DOM && !SAFE_FOR_TEMPLATES && !WHOLE_DOCUMENT && stringIndexOf(dirty, "<") === -1) return _signOutput(dirty);
 				body = _initDocument(dirty);
 				if (!body) return RETURN_DOM ? null : RETURN_TRUSTED_TYPE ? emptyHTML : "";
 			}
