@@ -8,6 +8,15 @@ First of all, please immediately contact us via [email](mailto:mario@cure53.de) 
 
 Also, you probably qualify for a bug bounty! The fine folks over at [Fastmail](https://www.fastmail.com/) use DOMPurify for their services and added our library to their bug bounty scope. So, if you find a way to bypass or weaken DOMPurify, please also have a look at their website and the [bug bounty info](https://www.fastmail.com/about/bugbounty/).
 
+### Before you report
+
+- Test on the current `main` branch. The latest release may be behind.
+- Show it in a real browser. Use a default or documented config.
+- The attacker may only control the markup passed to `sanitize()`.
+- Read the two sections below first.
+- AI-assisted reports are fine, if you reproduced the issue yourself and
+  understand it. We close generated reports nobody verified.
+
 ### What we consider a vulnerability
 
 To set expectations for reporters and to help us triage quickly, the first
@@ -27,8 +36,21 @@ question we ask of any report is **what does the attacker control?**
   (for example passing an attacker-controlled string as a hook entry point). We
   treat these as defensive fixes.
 
-Some features are best effort by design. We fix what we can there, but a
-finding is a hardening bug and not a bypass of a guarantee:
+### What we do not treat as a vulnerability
+
+- The attack needs script that already runs in the page.
+- The app's own hook, predicate or option lets the dangerous part through.
+- The app keeps using a tree or string after `sanitize()` threw an error.
+- The output is changed before it reaches the page, or it is parsed in a
+  different way than it was sanitized.
+- The issue is in one of the best-effort features listed below.
+- The issue is already fixed on `main`.
+
+We close these reports. No advisory, no CVE. If you have a small and complete
+fix, please open a public issue or pull request.
+
+Some features are best effort by design. An issue there does not break a
+guarantee:
 
 - **`SAFE_FOR_TEMPLATES` with DOM node input, `IN_PLACE` or the XHTML
   parser.** The mode is guaranteed for string input with the default HTML
@@ -36,11 +58,14 @@ finding is a hardening bug and not a bypass of a guarantee:
   with `PARSER_MEDIA_TYPE: 'application/xhtml+xml'`, can change shape when it
   is parsed again as HTML, and text can join into a template expression at
   that point.
-- **`SAFE_FOR_TEMPLATES` and trees only an engine limit or feature can
-  build.** Markup nested past the parser's depth limit, or patched in by the
-  engine while it parses, produces a tree that ordinary markup cannot, and
-  such a tree can change shape again when the output is parsed. We fix the
-  cases we learn about, but they are hardening bugs.
+- **`SAFE_FOR_TEMPLATES` and output that is parsed differently later.** We
+  scrub the tree we see. The tree can look different when the output is
+  parsed again: nested deeper than the parser allows, parsed by another DOM
+  than the one that sanitized it, or placed inside other elements. Text can
+  then join into a template expression. This is a known limit. We do not
+  patch each new shape of it. If a template engine compiles the area that
+  holds sanitized markup, switch compilation off for that area. Use `v-pre`
+  in Vue or `ng-non-bindable` in AngularJS.
 - **`SAFE_FOR_TEMPLATES` and anything but `{{ }}`, `${ }` and `<% %>`.** Other
   template syntaxes and framework directives are not scrubbed.
 - **`<selectedcontent>` allowed through configuration.** The engine copies the

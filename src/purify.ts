@@ -1120,12 +1120,44 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
   };
 
   /**
+   * An element from an XML parser can carry a prefix: its name reads
+   * "x:script", but in the HTML, SVG and MathML namespaces it is the element
+   * its local name says. That name has to be allowed as well.
+   *
+   * @param element the element to inspect
+   * @returns true if the element hides a disallowed local name
+   */
+  const _hasDisallowedLocalName = function (element: Element): boolean {
+    const localName = getLocalName(element);
+    if (typeof localName !== 'string') {
+      return false;
+    }
+
+    const localTag = transformCaseFunc(localName);
+    if (
+      localTag === transformCaseFunc(_readNodeName(element)) ||
+      !DEFAULT_ALLOWED_NAMESPACES[_readNamespaceURI(element)]
+    ) {
+      return false;
+    }
+
+    return Boolean(
+      FORBID_TAGS[localTag] ||
+      (!ALLOWED_TAGS[localTag] && !(extraTagCheck && extraTagCheck(localTag)))
+    );
+  };
+
+  /**
    * @param element a DOM element whose namespace is being checked
    * @returns Return false if the element has a
    *  namespace that a spec-compliant parser would never
    *  return. Return true otherwise.
    */
   const _checkValidNamespace = function (element: Element): boolean {
+    if (_hasDisallowedLocalName(element)) {
+      return false;
+    }
+
     /* Cached getters only: a live node may carry own-property overrides of
        tagName or namespaceURI (GHSA-x4vx-rjvf-j5p4). */
     const elementNamespace = _readNamespaceURI(element);
@@ -1478,6 +1510,14 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
     'caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,' +
     'td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,' +
     'th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr';
+  const TABLE_ROOTS = addToSet({}, [
+    'table',
+    'tbody',
+    'thead',
+    'tfoot',
+    'tr',
+    'colgroup',
+  ]);
   const TABLE_CONTENT = addToSet({}, [
     'caption',
     'colgroup',
@@ -1560,6 +1600,15 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
        anywhere else the same happens once the markup is parsed inside a
        <template> or a table. The parser itself never leaves a part there:
        it takes nesting past its depth limit, or markup patched in. */
+    /* The root is a table or holds its rows: misplaced text right under it
+       cannot be moved out, and a reparse moves it in front of the table */
+    if (
+      _readNodeType(root) === NODE_TYPE.element &&
+      TABLE_ROOTS[stringToLowerCase(_readNodeName(root))]
+    ) {
+      return true;
+    }
+
     const bareParts = root.querySelectorAll?.(TABLE_PARTS);
     let reorders = false;
     if (bareParts) {
@@ -1922,6 +1971,16 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
 
     /* Remove any occurrence of processing instructions */
     if (nodeType === NODE_TYPE.processingInstruction) {
+      return true;
+    }
+
+    /* A name cannot be scrubbed like text. An ADD_TAGS function may let one
+       through that carries an expression, e.g. <x-{{...}}> or <x-a<%=...%>. */
+    if (
+      SAFE_FOR_TEMPLATES &&
+      nodeType === NODE_TYPE.element &&
+      regExpTest(EXPRESSIONS.TMPL_NAME_CHARS, tagName)
+    ) {
       return true;
     }
 
@@ -2421,6 +2480,13 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       return true;
     }
 
+    /* The value is scrubbed for template expressions, the name cannot be.
+       An ADD_ATTR function or a custom element's attributeNameCheck may let
+       a name through that carries one. */
+    if (SAFE_FOR_TEMPLATES && regExpTest(EXPRESSIONS.TMPL_NAME_CHARS, name)) {
+      return true;
+    }
+
     /* Make sure we cannot easily use animated hrefs, even if animations are
        allowed. Case-insensitive, as XHTML keeps the attributeName spelling
        (GHSA-c6gr-qvv4-5v3f). */
@@ -2511,8 +2577,10 @@ function createDOMPurify(window: WindowLike = getGlobal()): DOMPurify {
       /* A hook may have removed the attribute it was called for; leave it
          removed instead of validating and writing it back below. Only skip
          on positive evidence: a DOM without Attr.ownerElement must still
-         validate every attribute. */
-      if (attr.ownerElement === null) {
+         validate every attribute. A hook that put an attribute of the same
+         name back has not removed it: that one is validated as before, or
+         removing and re-adding would switch validation off. */
+      if (attr.ownerElement === null && !getAttributeNode(currentNode, name)) {
         continue;
       }
 

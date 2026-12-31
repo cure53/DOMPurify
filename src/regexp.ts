@@ -36,3 +36,7 @@ export const ATTR_VALUE_BREAKOUT = seal(
   /((--!?|])>)|<\/(style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)/i
 );
 export const LEADING_WHITESPACE = seal(/^[\r\n\t ]+/);
+// Characters a template expression is built from. Text and attribute values
+// are scrubbed for expressions; an element or attribute name cannot be, so
+// under SAFE_FOR_TEMPLATES a name holding one of these is refused.
+export const TMPL_NAME_CHARS = seal(/[{}$%<]/);

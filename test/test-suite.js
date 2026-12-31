@@ -2066,6 +2066,60 @@
     );
 
     QUnit.test(
+      'IN_PLACE: failing closed also empties the shadow root of the root itself',
+      (assert) => {
+        const build = (tag) => {
+          const host = document.createElement(tag);
+          if (typeof host.attachShadow !== 'function') {
+            return null;
+          }
+
+          const shadow = host.attachShadow({ mode: 'open' });
+          const img = document.createElement('img');
+          img.setAttribute('onerror', 'alert(1)');
+          shadow.appendChild(img);
+          host.appendChild(document.createElement('p'));
+          return { host, shadow, img };
+        };
+
+        if (!build('div')) {
+          assert.ok(true, 'no shadow DOM in this engine; skipping');
+          return;
+        }
+
+        // A hook that throws mid-walk
+        const thrown = build('div');
+        DOMPurify.addHook('uponSanitizeElement', (node) => {
+          if (node.nodeName === 'IMG') {
+            throw new Error('boom');
+          }
+        });
+        try {
+          assert.throws(() =>
+            DOMPurify.sanitize(thrown.host, { IN_PLACE: true })
+          );
+        } finally {
+          DOMPurify.removeHook('uponSanitizeElement');
+        }
+
+        assert.strictEqual(thrown.host.childNodes.length, 0);
+        assert.strictEqual(thrown.shadow.childNodes.length, 0);
+        assert.strictEqual(thrown.img.hasAttribute('onerror'), false);
+
+        // A root that is rejected before the walk
+        const rejected = build('section');
+        assert.throws(() =>
+          DOMPurify.sanitize(rejected.host, {
+            IN_PLACE: true,
+            FORBID_TAGS: ['section'],
+          })
+        );
+        assert.strictEqual(rejected.shadow.childNodes.length, 0);
+        assert.strictEqual(rejected.img.hasAttribute('onerror'), false);
+      }
+    );
+
+    QUnit.test(
       'IN_PLACE: a custom element that keeps putting itself back fails closed',
       (assert) => {
         if (typeof window.customElements === 'undefined') {
@@ -4944,6 +4998,37 @@
         `no on-handler on <FONT-FACE>: ${clean}`
       );
     });
+
+    QUnit.test(
+      'A prefixed XML element has to be allowed by its local name too',
+      (assert) => {
+        const dirty =
+          '<div xmlns="http://www.w3.org/1999/xhtml" ' +
+          'xmlns:item="http://www.w3.org/1999/xhtml">' +
+          '<item:script>alert(1)</item:script><item:p>ok</item:p></div>';
+        const configs = [
+          { ADD_TAGS: (tagName) => tagName.startsWith('item') },
+          { ADD_TAGS: ['item:script', 'item:p'] },
+          {
+            ADD_TAGS: (tagName) => tagName.startsWith('item'),
+            FORBID_TAGS: ['script'],
+          },
+        ];
+
+        configs.forEach((config) => {
+          const clean = DOMPurify.sanitize(dirty, {
+            ...config,
+            PARSER_MEDIA_TYPE: 'application/xhtml+xml',
+            RETURN_DOM: true,
+          });
+          const names = Array.from(clean.querySelectorAll('*')).map(
+            (element) => element.localName
+          );
+          assert.notOk(names.includes('script'), names.join());
+          assert.ok(names.includes('p'), names.join());
+        });
+      }
+    );
 
     QUnit.test('reserved-name check is case-insensitive (XHTML)', (assert) => {
       // In application/xhtml+xml mode, tag names keep their case. The
@@ -10403,6 +10488,26 @@
       }
     );
 
+    QUnit.test(
+      'SAFE_FOR_TEMPLATES: text under an IN_PLACE table root cannot join on a reparse',
+      (assert) => {
+        const table = document.createElement('table');
+        table.innerHTML =
+          '{<tbody><tr><td>q</td></tr></tbody>{alert(1)}' +
+          '<tbody><tr><td>r</td></tr></tbody>}';
+
+        DOMPurify.sanitize(table, {
+          SAFE_FOR_TEMPLATES: true,
+          IN_PLACE: true,
+        });
+
+        const host = document.createElement('div');
+        host.innerHTML = table.outerHTML;
+        assert.notOk(/{{|}}/.test(host.innerHTML), host.innerHTML);
+        assert.strictEqual(host.querySelectorAll('td').length, 2);
+      }
+    );
+
     /*
      * A table part with no <table> above it. Nesting past the parser's depth
      * limit attaches <x> to the <tr> instead of the <td>; once <x> is removed
@@ -10447,6 +10552,114 @@
             'none when parsed inside a template'
           );
         });
+      }
+    );
+
+    /*
+     * #1814 skipped validation once a hook had detached the attribute it was
+     * called for. A hook that removes the attribute and sets it again detaches
+     * the original node as well, which left the new one unvalidated.
+     */
+    QUnit.test(
+      'an attribute a hook removed and added back is still validated',
+      (assert) => {
+        DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+          if (data.attrName === 'href') {
+            const value = node.getAttribute('href');
+            node.removeAttribute('href');
+            node.setAttribute('href', value);
+          }
+        });
+        let clean;
+        try {
+          clean = DOMPurify.sanitize(
+            '<a href="javascript:alert(1)">x</a><a href="https://example.com/">y</a>'
+          );
+        } finally {
+          DOMPurify.removeAllHooks();
+        }
+
+        assert.equal(clean, '<a>x</a><a href="https://example.com/">y</a>');
+      }
+    );
+
+    QUnit.test(
+      'an attribute a hook removed for good stays removed',
+      (assert) => {
+        DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+          if (data.attrName === 'title') {
+            node.removeAttribute('title');
+          }
+        });
+        let clean;
+        try {
+          clean = DOMPurify.sanitize(
+            '<a title=" x " href="https://example.com/">y</a>'
+          );
+        } finally {
+          DOMPurify.removeAllHooks();
+        }
+
+        assert.equal(clean, '<a href="https://example.com/">y</a>');
+      }
+    );
+
+    /*
+     * SAFE_FOR_TEMPLATES scrubs text and attribute values. Element and
+     * attribute names reach the output unchanged, so a name admitted by an
+     * ADD_TAGS or ADD_ATTR function, or by a custom element's
+     * attributeNameCheck, could carry a whole expression.
+     */
+    QUnit.test(
+      'SAFE_FOR_TEMPLATES: no template expression in element or attribute names',
+      (assert) => {
+        const marker = /\{\{|\}\}|\$\{|<%|%>/;
+        const startsWithX = (name) => name.indexOf('x-') === 0;
+        const customElements = {
+          tagNameCheck: /^foo-/,
+          attributeNameCheck: /baz/,
+        };
+        [
+          [
+            "<x-{{constructor.constructor('alert(1)')()}}>t</x-{{constructor.constructor('alert(1)')()}}>",
+            { ADD_TAGS: startsWithX },
+          ],
+          ['<x-a<%=7*7%>t', { ADD_TAGS: startsWithX }],
+          ['<x-a%>t</x-a%>', { ADD_TAGS: startsWithX }],
+          [
+            "<b x-{{constructor.constructor('alert(1)')()}}=1>t</b>",
+            { ADD_ATTR: startsWithX },
+          ],
+          ['<b x-<%=7*7%>t</b>', { ADD_ATTR: startsWithX }],
+          [
+            "<foo-bar {{constructor.constructor('alert(1)')()}}baz=1>t</foo-bar>",
+            { CUSTOM_ELEMENT_HANDLING: customElements },
+          ],
+          [
+            '<foo-bar ${alert(1)}baz=1>t</foo-bar>',
+            { CUSTOM_ELEMENT_HANDLING: customElements },
+          ],
+          [
+            '<foo-bar baz<%=7*7%>t</foo-bar>',
+            { CUSTOM_ELEMENT_HANDLING: customElements },
+          ],
+        ].forEach(([dirty, config]) => {
+          const clean = DOMPurify.sanitize(dirty, {
+            ...config,
+            SAFE_FOR_TEMPLATES: true,
+          });
+          assert.notOk(marker.test(clean), `${dirty} => ${clean}`);
+        });
+
+        // Ordinary names are untouched
+        assert.equal(
+          DOMPurify.sanitize('<foo-bar my-baz="1" x-y="2">t</foo-bar>', {
+            SAFE_FOR_TEMPLATES: true,
+            CUSTOM_ELEMENT_HANDLING: customElements,
+            ADD_ATTR: startsWithX,
+          }),
+          '<foo-bar my-baz="1" x-y="2">t</foo-bar>'
+        );
       }
     );
   };
